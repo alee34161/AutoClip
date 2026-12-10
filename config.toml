@@ -1,0 +1,124 @@
+# auto-clipper configuration. Read with Python's tomllib; edit freely, no code changes needed.
+#
+# Values marked UNCALIBRATED are starting points only. Tune them during calibration
+# (README -> "Calibration") on your own recordings before trusting the results.
+
+# ---------------------------------------------------------------------------
+# Output
+# ---------------------------------------------------------------------------
+
+# Default review folder. Each recording gets its own subfolder here, named after the
+# recording file (without extension). Override per run with --out DIR.
+# Single quotes = TOML literal string, so backslashes need no escaping.
+review_dir = 'D:\Videos\Exports\AutoClips'
+
+# File types treated as recordings when you pass a folder (only files directly in it).
+recording_extensions = [".mp4", ".mkv"]
+
+# ---------------------------------------------------------------------------
+# Clip window
+# ---------------------------------------------------------------------------
+
+# Seconds of context kept BEFORE the peak moment. Raise to see more of what led up to
+# the reaction; lower for tighter clips. CLI override: --pre S
+pre_seconds = 20.0
+
+# Seconds kept AFTER the peak moment. Raise to keep more of the aftermath.
+# CLI override: --post S
+post_seconds = 10.0
+
+# Reaction peaks closer together than this many seconds (chained: each within this gap of
+# the previous one) become ONE clip, spanning from the first peak - pre_seconds to the last
+# peak + post_seconds; the strongest peak sets its rank and timestamp. A long hectic stretch
+# therefore becomes one long clip. Raise to get fewer, longer "moments"; lower to split
+# bursts of reactions into separate clips. (Clips whose windows overlap are always merged.)
+merge_gap_seconds = 30.0
+
+# ---------------------------------------------------------------------------
+# Detection
+# ---------------------------------------------------------------------------
+
+# The one everyday knob. Higher = MORE candidate clips (the threshold is divided by this),
+# lower = fewer, only the strongest moments. 2.0 halves the threshold, 0.5 doubles it.
+# CLI override: --sensitivity X
+sensitivity = 1.0
+
+# UNCALIBRATED. Relative threshold: a frame must score above this percentile of the
+# recording's own (smoothed) scores. 95 = roughly the top 5% of frames are candidates.
+# Raise (e.g. 98) for fewer clips per recording; lower (e.g. 90) for more.
+threshold_percentile = 95.0
+
+# UNCALIBRATED. Absolute floor: a frame must ALSO score at least this much, so a dull
+# session doesn't produce clips just because something was "loudest of a quiet night".
+# Raise to reject weak moments everywhere; lower (or 0) to rely on the percentile alone.
+# Effective threshold = max(threshold_floor, percentile score) / sensitivity.
+threshold_floor = 0.2
+
+# UNCALIBRATED. Width (seconds) of the centered moving average applied to the per-frame
+# score before thresholding. Raise to ignore short blips and favor sustained reactions;
+# lower to catch brief ones (one YAMNet frame is ~0.48 s; values below that = no smoothing).
+smooth_seconds = 1.5
+
+# ---------------------------------------------------------------------------
+# Scoring:  frame score = sum(class_weight * class_probability) + loudness_weight * loudness
+# Each audio track is scored this way; the final score per moment is the MAX over tracks.
+# ---------------------------------------------------------------------------
+
+# UNCALIBRATED. How much loudness adds to the score (loudness is scaled 0..1, see below).
+# Raise so loud moments rank higher even if YAMNet isn't sure they're laughter/shouting;
+# lower (or 0) to rely on the sound classes only.
+loudness_weight = 0.5
+
+# Loudness is normalized per recording and per track: frames at or below this percentile
+# of that track's loudness count as 0, frames at or above loudness_high_percentile count
+# as 1. This compensates for different Discord/mic volumes between sessions.
+# Raise the low percentile to treat more background chatter as "quiet"; lower the high
+# percentile to make more frames count as fully loud.
+loudness_low_percentile = 10.0
+loudness_high_percentile = 99.0
+
+# UNCALIBRATED. Per-YAMNet-class weights. Names must match the model's class map exactly
+# (display_name column). Positive = reaction (adds to the score), negative = game noise
+# (subtracts), 0 = recorded in the score CSV for calibration but has no effect.
+# Raise a reaction weight if that kind of reaction is being missed; make a game-noise
+# weight negative if gunfire/explosions/music are triggering clips.
+[class_weights]
+"Laughter" = 1.0
+"Belly laugh" = 1.0
+"Giggle" = 1.0
+"Chuckle, chortle" = 1.0
+"Shout" = 1.0
+"Yell" = 1.0
+"Screaming" = 1.0
+"Cheering" = 1.0
+"Explosion" = 0.0
+"Gunshot, gunfire" = 0.0
+"Music" = 0.0
+
+# ---------------------------------------------------------------------------
+# Audio tracks (ShadowPlay "Separate Tracks")
+# ---------------------------------------------------------------------------
+
+# Audio stream positions (0 = first audio stream, 1 = second, ...; this is ffmpeg's
+# "0:a:N" numbering, not the absolute stream index). Find them with:
+#   python scripts/probe_tracks.py <recording>
+# -1 = NOT CONFIRMED YET: recordings with 2+ audio streams are refused until both are set.
+# Recordings with a single audio stream ('Separate Tracks' off) ignore these settings
+# and score that one stream.
+# Both tracks are scored either way (max wins); these must point at real audio streams.
+[tracks]
+system_track = -1   # game + Discord
+mic_track = -1      # your microphone
+
+# ---------------------------------------------------------------------------
+# Resources
+# ---------------------------------------------------------------------------
+
+[resources]
+# Audio is scored in chunks of this many seconds so memory stays bounded on long
+# recordings. Raise for slightly faster scoring with more RAM; lower if memory is tight.
+chunk_seconds = 300.0
+
+# Extra free space (GB) required on top of the estimated need before extracting audio or
+# cutting clips. Raise if you want more headroom left on your drives.
+disk_margin_gb = 5.0

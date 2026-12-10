@@ -1,0 +1,9 @@
+# Python 3.12, installed into .venv from PyPI. Pinned to the versions verified working.
+tensorflow==2.22.0
+tensorflow-hub==0.16.1
+# tensorflow-hub 0.16.1 imports pkg_resources; the latest setuptools no longer provides it
+# (verified failing), setuptools<81 does.
+setuptools==80.10.2
+numpy==2.5.5
+matplotlib==3.11.2
+pytest==9.2.0

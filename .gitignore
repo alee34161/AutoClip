@@ -1,0 +1,18 @@
+# Environment
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Model cache (YAMNet from TF Hub)
+models/
+
+# Private data: scores, plots, temp WAVs, clips, labels (derived from friends' voices)
+data/
+
+# Media: never commit recordings or anything cut from them
+*.mp4
+*.mkv
+*.wav
+*.m4a
+*.flac

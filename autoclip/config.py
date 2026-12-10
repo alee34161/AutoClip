@@ -1,0 +1,139 @@
+"""Load and validate config.toml."""
+
+from __future__ import annotations
+
+import tomllib
+from dataclasses import dataclass, field, replace
+from pathlib import Path
+
+from autoclip.paths import REPO_ROOT
+
+DEFAULT_CONFIG_PATH = REPO_ROOT / "config.toml"
+
+
+class ConfigError(ValueError):
+    """config.toml is missing a key or has an invalid value."""
+
+
+@dataclass(frozen=True)
+class Config:
+    review_dir: Path
+    recording_extensions: tuple[str, ...]
+    pre_seconds: float
+    post_seconds: float
+    merge_gap_seconds: float
+    sensitivity: float
+    threshold_percentile: float
+    threshold_floor: float
+    smooth_seconds: float
+    loudness_weight: float
+    loudness_low_percentile: float
+    loudness_high_percentile: float
+    class_weights: dict[str, float] = field(default_factory=dict)
+    system_track: int = -1
+    mic_track: int = -1
+    chunk_seconds: float = 300.0
+    disk_margin_gb: float = 5.0
+
+    def with_overrides(self, **overrides: object) -> Config:
+        """Return a copy with non-None overrides applied, re-validated."""
+        changes = {k: v for k, v in overrides.items() if v is not None}
+        cfg = replace(self, **changes)
+        validate(cfg)
+        return cfg
+
+
+def _get(table: dict, key: str, where: str = "") -> object:
+    if key not in table:
+        raise ConfigError(f"config.toml: missing key '{where}{key}'")
+    return table[key]
+
+
+def _num(table: dict, key: str, where: str = "") -> float:
+    value = _get(table, key, where)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ConfigError(f"config.toml: '{where}{key}' must be a number, got {value!r}")
+    return float(value)
+
+
+def _int(table: dict, key: str, where: str = "") -> int:
+    value = _get(table, key, where)
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ConfigError(f"config.toml: '{where}{key}' must be an integer, got {value!r}")
+    return value
+
+
+def parse_config(data: dict) -> Config:
+    """Build a Config from parsed TOML data (does not check tracks are confirmed)."""
+    weights_raw = _get(data, "class_weights")
+    if not isinstance(weights_raw, dict) or not weights_raw:
+        raise ConfigError("config.toml: [class_weights] must list at least one class")
+    weights = {}
+    for name, w in weights_raw.items():
+        if isinstance(w, bool) or not isinstance(w, (int, float)):
+            raise ConfigError(f"config.toml: class weight for {name!r} must be a number")
+        weights[str(name)] = float(w)
+
+    exts_raw = _get(data, "recording_extensions")
+    if not isinstance(exts_raw, list) or not exts_raw:
+        raise ConfigError("config.toml: recording_extensions must be a non-empty list")
+    exts = tuple(str(e).lower() if str(e).startswith(".") else "." + str(e).lower() for e in exts_raw)
+
+    tracks = _get(data, "tracks")
+    resources = _get(data, "resources")
+    cfg = Config(
+        review_dir=Path(str(_get(data, "review_dir"))),
+        recording_extensions=exts,
+        pre_seconds=_num(data, "pre_seconds"),
+        post_seconds=_num(data, "post_seconds"),
+        merge_gap_seconds=_num(data, "merge_gap_seconds"),
+        sensitivity=_num(data, "sensitivity"),
+        threshold_percentile=_num(data, "threshold_percentile"),
+        threshold_floor=_num(data, "threshold_floor"),
+        smooth_seconds=_num(data, "smooth_seconds"),
+        loudness_weight=_num(data, "loudness_weight"),
+        loudness_low_percentile=_num(data, "loudness_low_percentile"),
+        loudness_high_percentile=_num(data, "loudness_high_percentile"),
+        class_weights=weights,
+        system_track=_int(tracks, "system_track", "tracks."),
+        mic_track=_int(tracks, "mic_track", "tracks."),
+        chunk_seconds=_num(resources, "chunk_seconds", "resources."),
+        disk_margin_gb=_num(resources, "disk_margin_gb", "resources."),
+    )
+    validate(cfg)
+    return cfg
+
+
+def validate(cfg: Config) -> None:
+    """Range checks. Raises ConfigError with a message the user can act on."""
+    if cfg.pre_seconds < 0 or cfg.post_seconds < 0:
+        raise ConfigError("pre_seconds and post_seconds must be >= 0")
+    if cfg.pre_seconds + cfg.post_seconds <= 0:
+        raise ConfigError("pre_seconds + post_seconds must be > 0 (clips would be empty)")
+    if cfg.merge_gap_seconds < 0:
+        raise ConfigError("merge_gap_seconds must be >= 0")
+    if cfg.sensitivity <= 0:
+        raise ConfigError("sensitivity must be > 0")
+    if not 0 <= cfg.threshold_percentile <= 100:
+        raise ConfigError("threshold_percentile must be between 0 and 100")
+    if cfg.threshold_floor < 0:
+        raise ConfigError("threshold_floor must be >= 0")
+    if cfg.smooth_seconds < 0:
+        raise ConfigError("smooth_seconds must be >= 0")
+    if not 0 <= cfg.loudness_low_percentile < cfg.loudness_high_percentile <= 100:
+        raise ConfigError("need 0 <= loudness_low_percentile < loudness_high_percentile <= 100")
+    if cfg.chunk_seconds < 10:
+        raise ConfigError("resources.chunk_seconds must be >= 10")
+    if cfg.disk_margin_gb < 0:
+        raise ConfigError("resources.disk_margin_gb must be >= 0")
+
+
+def load_config(path: Path = DEFAULT_CONFIG_PATH) -> Config:
+    if not path.is_file():
+        raise ConfigError(f"config file not found: {path}")
+    with path.open("rb") as f:
+        try:
+            data = tomllib.load(f)
+        except tomllib.TOMLDecodeError as e:
+            raise ConfigError(f"config.toml is not valid TOML: {e}") from e
+    return parse_config(data)

@@ -1,0 +1,109 @@
+# auto-clipper
+
+Scans ShadowPlay session recordings **after** a session and cuts candidate highlight clips
+where the voice chat erupts (laughter, shouting, cheering). Runs entirely on your PC.
+
+> **Tell your friends.** Recordings contain your friends' voices. Before you share any
+> clip, let the people in it know that voice chat is being auto-clipped, and get their OK.
+> The tool itself never uploads anything, never transcribes speech, and never identifies
+> who is speaking: it only looks at sound types (laughter, shouting...) and loudness.
+
+## Setup (Windows 11, PowerShell)
+
+```powershell
+winget install Gyan.FFmpeg            # then restart the terminal / VS Code so PATH updates
+py -3.12 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+python scripts/check_setup.py         # smoke test; must end with "All checks passed."
+```
+
+The first `check_setup.py` run downloads YAMNet once from the official TF Hub handle into
+`models/tfhub/`. After that the tool works fully offline. To confirm, disconnect from the
+network and run `python scripts/check_setup.py` again.
+
+## One-time: confirm the audio tracks
+
+With ShadowPlay's **Separate Tracks** on, recordings have two audio streams (system =
+game + Discord, and your mic) in an order that isn't guaranteed. Check one recording:
+
+```powershell
+python scripts/probe_tracks.py "D:\Videos\<game>\<recording>.mp4"
+```
+
+This only reads metadata. Open the same file in a player that can switch audio tracks
+(VLC: *Audio > Audio Track*), listen to find out which is the mic, then set
+`[tracks] system_track` / `mic_track` in `config.toml` to the **audio #** values shown.
+
+Recordings with a **single** audio track (Separate Tracks off) work without this; that
+track is scored alone. Recordings with 2+ tracks are refused until the tracks are set.
+
+## Usage
+
+```powershell
+python -m autoclip <recording-or-folder> [--out DIR] [--sensitivity X] [--pre S] [--post S] [--dry-run] [--keep-work]
+```
+
+- A folder means the `.mp4`/`.mkv` files directly inside it (not subfolders).
+- Clips go to `review_dir` from `config.toml` (or `--out DIR`), one subfolder per recording,
+  named after the recording.
+- Clip names are **rank + peak time**: `03_00-41-12.mp4` = 3rd-strongest moment, peaking at
+  00:41:12 in the recording.
+- Clips are cut by stream copy (fast, all audio tracks kept). The start can snap a few
+  seconds earlier to a keyframe; trim by hand.
+- `--dry-run` prints the planned clips (rank, name, peak, score, window) and keeps nothing.
+- `--sensitivity`: higher = more candidate clips (2.0 halves the threshold).
+- `--keep-work` keeps the temporary WAVs in `data/work/` (normally deleted after scoring).
+
+What the tool will **not** do:
+- It never modifies, moves or deletes your recordings.
+- It never touches clips after writing them. Review, rename and move them yourself.
+- If a recording's review subfolder already contains files, that recording is skipped
+  (nothing is overwritten). Delete or move the folder yourself to re-run it.
+
+Every run ends with a per-recording summary (clips written / skipped / errors). One bad
+recording doesn't stop the batch. Each run rescores from scratch; the score CSV for each
+recording stays in `data/work/<recording>/scores.csv` (private, gitignored).
+
+## Calibration
+
+Values marked **UNCALIBRATED** in `config.toml` are starting points. To tune them on your
+own sessions:
+
+```powershell
+python scripts/calibrate.py "D:\Videos\<game>\<recording>.mp4"        # score + plot
+python scripts/calibrate.py "data\work\<recording>\scores.csv" --sensitivity 1.5   # re-plot, no rescoring
+```
+
+It prints the threshold, score percentiles, and the **top moments** (including near-misses
+below the threshold) with the timestamp, which track won, and YAMNet's top class per track.
+It also writes `data/work/<recording>/calibration.png` (score over time, threshold line,
+shaded clip windows).
+
+1. Open the recording in your player and check each listed timestamp: real reaction or not?
+2. Real reactions below the threshold: raise `sensitivity`, or lower `threshold_floor` /
+   `threshold_percentile`.
+3. Junk above the threshold: look at the top-class column. Game noise (gunfire, explosions,
+   music) is fixed by giving that class a negative weight in `[class_weights]`. Loud but
+   non-reaction moments are fixed by lowering `loudness_weight`.
+4. Re-plot from the CSV after each change (fast). Class-weight changes take effect without
+   rescoring only for classes already in the CSV, i.e. those listed in `[class_weights]`
+   when the recording was scored.
+
+Every setting in `config.toml` has a comment explaining what raising or lowering it does.
+
+## Tests
+
+```powershell
+python -m pytest
+```
+
+Tests use synthetic audio only (generated tones, noise, silence), never real recordings.
+Tests that need ffmpeg or the cached YAMNet model are skipped if those are missing.
+
+## Privacy
+
+- No network access except the one-time YAMNet download.
+- No speech recognition, transcription or speaker identification.
+- `data/`, `models/` and all media files are gitignored. Score CSVs and plots are derived
+  from your friends' voices: keep them local.
