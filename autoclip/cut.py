@@ -7,6 +7,7 @@ import subprocess
 from pathlib import Path
 
 from autoclip.detect import Clip
+from autoclip.extract import NO_WINDOW
 from autoclip.paths import require_free_space, require_within
 
 log = logging.getLogger(__name__)
@@ -49,7 +50,10 @@ def cut_clip(src: Path, dst: Path, start: float, end: float, allowed_root: Path)
     ]
     log.debug("running %s", cmd)
     try:
-        subprocess.run(cmd, check=True, capture_output=True, text=True, encoding="utf-8")
+        subprocess.run(
+            cmd, check=True, capture_output=True, text=True, encoding="utf-8",
+            stdin=subprocess.DEVNULL, creationflags=NO_WINDOW,
+        )
     except FileNotFoundError as e:
         raise CutError("ffmpeg not found on PATH") from e
     except subprocess.CalledProcessError as e:

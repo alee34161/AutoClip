@@ -38,7 +38,24 @@ This only reads metadata. Open the same file in a player that can switch audio t
 Recordings with a **single** audio track (Separate Tracks off) work without this; that
 track is scored alone. Recordings with 2+ tracks are refused until the tracks are set.
 
-## Usage
+## Window (no typing paths)
+
+Double-click **`AutoClip.bat`** in the project folder (or run `python -m autoclip.gui`).
+
+- **File...** / **Folder...** pick a recording or a folder of recordings with the normal
+  Windows picker. You can also paste a path (Explorer's *Copy as path* quotes are fine).
+- **Review folder** defaults to `review_dir` from `config.toml`; **Browse...** to change it.
+- **Sensitivity / Seconds before / after peak**: same as the command-line options.
+  **Reset to config.toml** restores the defaults.
+- **Dry run (preview)** lists the clips it would make; **Make clips** writes them.
+- **Open review folder** opens the clip folder in Explorer (the recording's own subfolder
+  after a single-recording run).
+
+The window remembers the last folder you browsed, the review folder and the three settings
+in `data/gui_state.json` (gitignored). It follows the same rules as the command line:
+recordings are only read, and existing clip folders are never overwritten.
+
+## Command line
 
 ```powershell
 python -m autoclip <recording-or-folder> [--out DIR] [--sensitivity X] [--pre S] [--post S] [--dry-run] [--keep-work]

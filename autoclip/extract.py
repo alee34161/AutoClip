@@ -14,6 +14,8 @@ log = logging.getLogger(__name__)
 
 SAMPLE_RATE = 16000
 WAV_BYTES_PER_SECOND = SAMPLE_RATE * 2  # mono, 16-bit PCM
+# Don't flash a console window per ffmpeg call when started from the GUI (Windows only).
+NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
 class MediaError(RuntimeError):
@@ -41,7 +43,10 @@ class MediaInfo:
 def _run(cmd: list[str]) -> subprocess.CompletedProcess:
     log.debug("running %s", cmd)
     try:
-        return subprocess.run(cmd, check=True, capture_output=True, text=True, encoding="utf-8")
+        return subprocess.run(
+            cmd, check=True, capture_output=True, text=True, encoding="utf-8",
+            stdin=subprocess.DEVNULL, creationflags=NO_WINDOW,
+        )
     except FileNotFoundError as e:
         raise MediaError(f"{cmd[0]} not found on PATH (install with `winget install Gyan.FFmpeg`)") from e
     except subprocess.CalledProcessError as e:

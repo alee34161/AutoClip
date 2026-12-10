@@ -7,6 +7,7 @@ import argparse
 import logging
 import sys
 from pathlib import Path
+from typing import Callable
 
 from autoclip.config import Config, ConfigError, load_config
 from autoclip.detect import format_timestamp
@@ -41,6 +42,12 @@ def find_recordings(path: Path, extensions: tuple[str, ...]) -> list[Path]:
     if path.is_dir():
         return sorted(p for p in path.iterdir() if p.is_file() and p.suffix.lower() in extensions)
     raise FileNotFoundError(f"not found: {path}")
+
+
+def check_review_dir(review_dir: Path) -> None:
+    """The review folder must not be inside data/work (only temp files live there)."""
+    if is_within(review_dir, WORK_DIR):
+        raise ValueError(f"review folder must not be inside {WORK_DIR}")
 
 
 def format_plan(result: RecordingResult) -> str:
@@ -82,7 +89,9 @@ def run(
     work_dir: Path,
     dry_run: bool,
     keep_work: bool,
+    emit: Callable[[str], None] = print,
 ) -> list[RecordingResult]:
+    """Process recordings one by one. `emit` receives user-facing text (dry-run plans)."""
     yamnet_holder: list[Yamnet] = []
 
     def get_yamnet() -> Yamnet:
@@ -111,7 +120,7 @@ def run(
         elif result.status == "error":
             log.error("%s: %s", src.name, result.message)
         if dry_run and result.threshold is not None:
-            print(format_plan(result), flush=True)
+            emit(format_plan(result))
         results.append(result)
     return results
 
@@ -129,8 +138,10 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     review_dir = (args.out or cfg.review_dir).resolve()
-    if is_within(review_dir, WORK_DIR):
-        print(f"error: review folder must not be inside {WORK_DIR}", file=sys.stderr)
+    try:
+        check_review_dir(review_dir)
+    except ValueError as e:
+        print(f"error: {e}", file=sys.stderr)
         return 2
     if not recordings:
         print(f"no recordings ({', '.join(cfg.recording_extensions)}) found in {args.path}")
