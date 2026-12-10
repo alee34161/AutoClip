@@ -18,7 +18,7 @@ def digest(p):
 @pytest.fixture
 def cfg():
     # threshold tuned for a short synthetic clip with one loud event
-    return make_config(system_track=0, mic_track=1, threshold_percentile=50.0, threshold_floor=0.2,
+    return make_config(score_tracks=[0, 1], threshold_percentile=50.0, threshold_floor=0.2,
                        pre_seconds=5.0, post_seconds=3.0, disk_margin_gb=0.0)
 
 
@@ -76,7 +76,20 @@ def test_dry_run_writes_nothing(sessions, tmp_path, cfg, yamnet):
 
 
 def test_unconfirmed_tracks_refused_for_two_track_recording(sessions, tmp_path, yamnet):
-    cfg = make_config(system_track=-1, mic_track=-1, disk_margin_gb=0.0)
+    cfg = make_config(score_tracks=[], disk_margin_gb=0.0)
     results = run([sessions / "game 2026.12.01.mp4"], cfg, tmp_path / "r", tmp_path / "w", False, False)
-    assert results[0].status == "error" and "not confirmed" in results[0].message
+    assert results[0].status == "error" and "not set" in results[0].message
     assert not (tmp_path / "r").exists()
+
+
+def test_obs_layout_scores_only_listed_tracks(tmp_path, yamnet):
+    # track 0 = full mix with a loud game explosion at 15 s (must NOT trigger),
+    # track 1 = Discord with a reaction at 40 s, track 2 = mic (quiet)
+    rec = make_video(tmp_path / "obs session.mkv", 60,
+                     [burst_expr(15, 18), burst_expr(40, 42), quiet_expr()])
+    cfg = make_config(score_tracks=[1, 2], threshold_percentile=50.0, threshold_floor=0.2,
+                      pre_seconds=5.0, post_seconds=3.0, disk_margin_gb=0.0)
+    results = run([rec], cfg, tmp_path / "review", tmp_path / "work", dry_run=True, keep_work=False)
+    planned = results[0].planned
+    assert len(planned) == 1 and 39.0 <= planned[0].clip.peak_time <= 43.0
+    assert planned[0].filename.endswith(".mkv")

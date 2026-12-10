@@ -1,11 +1,12 @@
 # auto-clipper
 
-Local tool that scans ShadowPlay session recordings and cuts highlight clips where the
-voice chat erupts (laughter, shouting, cheering). It runs **after** a session, on the
+Local tool that scans game session recordings (OBS, or ShadowPlay) and cuts highlight clips
+where the voice chat erupts (laughter, shouting, cheering). It runs **after** a session, on the
 user's own PC, and it never runs during gameplay.
 
 Pipeline: `extract` (ffmpeg → 16 kHz mono WAV per audio track) → `score` (YAMNet + loudness
-→ per-frame CSV) → `detect` (thresholds, smoothing, merge, padding) → `cut` (ffmpeg clips) → `cli`.
+→ per-frame CSV) → `detect` (thresholds, smoothing, merge, padding) → `cut` (ffmpeg clips) → `cli`
+(command line) / `gui` (tkinter window, launched by `AutoClip.bat`).
 
 ### User workflow (the target behavior)
 
@@ -51,7 +52,7 @@ video, and anything derived from them as private data.
 ## 2. Safety rules
 
 - **Source recordings are read-only.** Never modify, move, rename, or delete files in the
-  user's ShadowPlay folder. The tool only *reads* them.
+  user's recordings folder (OBS / ShadowPlay output). The tool only *reads* them.
 - **Write only to two places:** the project's `data/` directory (temp files, scores) and the
   review folder (`review_dir` from config, or `--out`), where only new per-recording subfolders
   and clip files are created. Resolve paths and refuse to write anywhere else.
@@ -102,15 +103,23 @@ auto-clipper/
 │  ├─ work/              # temp WAVs, score CSVs, plots
 │  ├─ labels/            # (step 8) hand-labeled examples / embeddings
 │  └─ clips/             # output clips
-├─ scripts/check_setup.py
+├─ AutoClip.bat          # double-click launcher for the GUI (.venv pythonw)
+├─ scripts/
+│  ├─ check_setup.py     # smoke test
+│  ├─ probe_tracks.py    # list a recording's audio streams (metadata only)
+│  └─ calibrate.py       # score + plot + top moments for tuning
 ├─ tests/                # pytest, synthetic audio only
 └─ autoclip/
    ├─ __init__.py
+   ├─ config.py          # load/validate config.toml
+   ├─ paths.py           # write/delete path safety, disk-space checks
    ├─ extract.py
    ├─ score.py
    ├─ detect.py
    ├─ cut.py
-   └─ cli.py
+   ├─ pipeline.py        # per-recording probe → extract → score → detect → cut
+   ├─ cli.py
+   └─ gui.py
 ```
 
 ## 5. Facts to rely on (and to re-verify, not assume)
@@ -125,20 +134,26 @@ auto-clipper/
 - Reaction classes (starting point): Laughter, Belly laugh, Giggle, Chuckle/chortle, Shout,
   Yell, Screaming, Cheering. Game-noise classes to subtract if needed: Explosion,
   Gunshot/gunfire, Music. Final weights live in `config.toml`.
-- **ShadowPlay tracks:** with "Separate Tracks" there are two audio streams: system
-  (game + Discord) and mic. **Never assume the order.** Detect via `ffprobe` and/or a
-  config setting confirmed by the user.
+- **Recording tracks:** the user records with **OBS** (NVIDIA App/ShadowPlay recorded a
+  silent mic track with the user's headset). OBS layout, confirmed by ear: audio stream 0 =
+  full mix (game + Discord + mic), 1 = Discord only, 2 = mic only. Only voice tracks are
+  scored (`score_tracks`, max over tracks); the full mix is not, so game noise doesn't
+  trigger clips. Clips still keep every track. Single-track recordings are scored alone.
+  **Never assume the order** for a new recorder/layout: check via `ffprobe`
+  (`scripts/probe_tracks.py`) and the user's ears.
 - **Cutting:** fast stream copy only (`ffmpeg -ss <start> -to <end> -i in.mp4 -map 0 -c copy`)
   so all audio tracks are kept. It snaps to keyframes, so the start may shift slightly; that's
   accepted. The user trims clips by hand. Do not add re-encoding unless asked.
 - Clip window = peak moment minus `pre_seconds` to peak plus `post_seconds`, clamped to the
-  recording's length. Overlapping windows are merged into one clip.
+  recording's length. Peaks chained closer than `merge_gap_seconds` become one clip spanning
+  first peak − pre to last peak + post; overlapping windows are merged. A span longer than
+  `max_clip_seconds` is split at its strongest peaks into non-overlapping pre/post clips.
 - Long recordings: process audio in chunks (e.g. a few minutes with overlap) so memory stays bounded.
 
 ## 6. How to work in this repo
 
 - Follow the roadmap one step at a time; don't jump ahead or build later steps early.
-  1. setup + smoke test → 2. ShadowPlay test recording / ffprobe track check → 3. extract →
+  1. setup + smoke test → 2. test recording (OBS) / ffprobe track check → 3. extract →
   4. score → 5. calibration (plots, hand-check top moments) → 6. detect + cut → 7. cli →
   8. optional custom classifier on YAMNet embeddings
 - **Verify, don't assume.** Before claiming something works, check it against the actual
@@ -156,7 +171,9 @@ auto-clipper/
   - `sensitivity`: one user-facing knob; higher = more candidate clips. The default leans
     permissive ("everything plausible"); internally it scales the detection threshold
   - `merge_gap_seconds`: peaks closer than this become one clip
-  - `system_track`, `mic_track`: audio stream indices, confirmed via ffprobe
+  - `max_clip_seconds`: longer spans are split at their strongest peaks (0 = no cap)
+  - `score_tracks`: audio stream indices to score (voice-only tracks), confirmed via ffprobe
+    and by ear; required for recordings with 2+ audio streams
   - `class_weights`: per-YAMNet-class weights (positive = reaction, negative = game noise)
 - Every config value must be documented with a comment in `config.toml` explaining what
   raising/lowering it does, so the user can tune without reading code.

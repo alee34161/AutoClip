@@ -29,9 +29,8 @@ def base_config_data() -> dict:
 def make_config(**overrides) -> Config:
     """Config from the repo's config.toml with test overrides (tracks/resources keys flat)."""
     data = base_config_data()
-    for key in ("system_track", "mic_track"):
-        if key in overrides:
-            data["tracks"][key] = overrides.pop(key)
+    if "score_tracks" in overrides:
+        data["tracks"]["score_tracks"] = overrides.pop("score_tracks")
     for key in ("chunk_seconds", "disk_margin_gb"):
         if key in overrides:
             data["resources"][key] = overrides.pop(key)

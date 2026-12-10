@@ -2,9 +2,9 @@
 
 Usage:  python scripts/probe_tracks.py <recording>
 
-Nothing is decoded or played. To tell which stream is the mic, open the recording in a
+Nothing is decoded or played. To tell which stream is which, open the recording in a
 player that can switch audio tracks (e.g. VLC: Audio > Audio Track) and listen yourself,
-then set [tracks] system_track / mic_track in config.toml to the "audio #" shown here.
+then set [tracks] score_tracks in config.toml to the "audio #" values to score.
 """
 
 from __future__ import annotations
@@ -40,8 +40,8 @@ def main(argv: list[str]) -> int:
     if len(info.audio_streams) == 1:
         print("\nSingle audio track: it will be scored alone; [tracks] settings are not needed for it.")
     elif len(info.audio_streams) >= 2:
-        print("\nSet system_track / mic_track in config.toml to the 'audio #' values "
-              "after checking by ear which is which.")
+        print("\nCheck each track by ear (VLC: Audio > Audio Track; track 1 there = audio # 0), "
+              "then list the voice-only tracks in config.toml, e.g. score_tracks = [1, 2].")
     return 0
 
 

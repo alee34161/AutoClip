@@ -31,8 +31,7 @@ class Config:
     loudness_low_percentile: float
     loudness_high_percentile: float
     class_weights: dict[str, float] = field(default_factory=dict)
-    system_track: int = -1
-    mic_track: int = -1
+    score_tracks: tuple[int, ...] = ()  # audio stream positions; () = not confirmed
     chunk_seconds: float = 300.0
     disk_margin_gb: float = 5.0
 
@@ -57,11 +56,21 @@ def _num(table: dict, key: str, where: str = "") -> float:
     return float(value)
 
 
-def _int(table: dict, key: str, where: str = "") -> int:
-    value = _get(table, key, where)
-    if isinstance(value, bool) or not isinstance(value, int):
-        raise ConfigError(f"config.toml: '{where}{key}' must be an integer, got {value!r}")
-    return value
+def _track_list(tracks: dict) -> tuple[int, ...]:
+    if "system_track" in tracks or "mic_track" in tracks:
+        raise ConfigError(
+            "config.toml: [tracks] system_track / mic_track were replaced by "
+            "score_tracks = [..] (list of audio stream numbers to score)"
+        )
+    value = _get(tracks, "score_tracks", "tracks.")
+    if not isinstance(value, list) or any(isinstance(v, bool) or not isinstance(v, int) or v < 0 for v in value):
+        raise ConfigError(
+            f"config.toml: 'tracks.score_tracks' must be a list of audio stream numbers "
+            f"(0, 1, 2, ...), got {value!r}"
+        )
+    if len(set(value)) != len(value):
+        raise ConfigError(f"config.toml: 'tracks.score_tracks' lists a track twice: {value!r}")
+    return tuple(value)
 
 
 def parse_config(data: dict) -> Config:
@@ -97,8 +106,7 @@ def parse_config(data: dict) -> Config:
         loudness_low_percentile=_num(data, "loudness_low_percentile"),
         loudness_high_percentile=_num(data, "loudness_high_percentile"),
         class_weights=weights,
-        system_track=_int(tracks, "system_track", "tracks."),
-        mic_track=_int(tracks, "mic_track", "tracks."),
+        score_tracks=_track_list(tracks),
         chunk_seconds=_num(resources, "chunk_seconds", "resources."),
         disk_margin_gb=_num(resources, "disk_margin_gb", "resources."),
     )

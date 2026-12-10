@@ -22,21 +22,56 @@ The first `check_setup.py` run downloads YAMNet once from the official TF Hub ha
 `models/tfhub/`. After that the tool works fully offline. To confirm, disconnect from the
 network and run `python scripts/check_setup.py` again.
 
-## One-time: confirm the audio tracks
+## Recording with OBS (recommended)
 
-With ShadowPlay's **Separate Tracks** on, recordings have two audio streams (system =
-game + Discord, and your mic) in an order that isn't guaranteed. Check one recording:
+Detection works best when your friends' voices (Discord) and your mic are on their own
+tracks, without game sound mixed in. OBS Studio (28 or newer) can record that:
+
+| Track | Contains | Purpose |
+|---|---|---|
+| 1 | Everything (game + Discord + mic) | Watching/editing (players use track 1 by default) |
+| 2 | Discord only | Detection: friends' reactions |
+| 3 | Your mic only | Detection: your reactions |
+
+1. **Settings > Audio**: *Desktop Audio* = your headset (or Default); *Mic/Auxiliary Audio*
+   = your microphone.
+2. **Settings > Output**: *Output Mode* = **Advanced**. On the **Recording** tab: choose the
+   *Recording Path*, *Recording Format* = **Matroska Video (.mkv)**, tick **Audio Track 1, 2
+   and 3**, *Video Encoder* = an NVIDIA NVENC encoder.
+3. With Discord running, add a source: **Sources > + > Application Audio Capture**, name it
+   "Discord", and pick the Discord window (`[Discord.exe]`).
+4. Add your game as usual (*Game Capture* or *Display Capture*).
+5. **Edit > Advanced Audio Properties**, set the *Tracks* boxes:
+   - Desktop Audio: **1** only
+   - Mic/Aux: **1** and **3**
+   - Discord: **2** only, and *Audio Monitoring* = **Monitor Off**
+
+   (Desktop Audio already includes Discord, so Discord must not also go to track 1.)
+6. **Settings > Hotkeys**: set *Start Recording* / *Stop Recording*.
+
+Test it: start a recording, open Discord's *Voice & Video* settings, press **Let's Check**,
+and talk for a few seconds (Discord plays your voice back, so it lands on track 2). Stop,
+then check the file as described below. Expected: track 1 = everything, track 2 = Discord
+only, track 3 = your mic only. Then set `score_tracks = [1, 2]` in `config.toml`.
+
+If you remux recordings to .mp4 in OBS, keep only one of the two files in the folder you
+point the tool at: a .mkv and .mp4 with the same name would share a clip folder, so the
+second one is skipped.
+
+## Checking a recording's audio tracks
 
 ```powershell
-python scripts/probe_tracks.py "D:\Videos\<game>\<recording>.mp4"
+python scripts/probe_tracks.py "D:\Videos\<game>\<recording>.mkv"
 ```
 
-This only reads metadata. Open the same file in a player that can switch audio tracks
-(VLC: *Audio > Audio Track*), listen to find out which is the mic, then set
-`[tracks] system_track` / `mic_track` in `config.toml` to the **audio #** values shown.
+This only reads metadata and lists the audio streams by **audio #** (0, 1, 2...). Open the
+same file in a player that can switch audio tracks (VLC: *Audio > Audio Track*; VLC's
+"Track 1" is audio # 0) and listen to each. Then list the voice-only tracks to score in
+`config.toml`: `[tracks] score_tracks = [..]`. Don't include tracks with game sound or a
+full mix: game noise would trigger clips.
 
-Recordings with a **single** audio track (Separate Tracks off) work without this; that
-track is scored alone. Recordings with 2+ tracks are refused until the tracks are set.
+Recordings with a **single** audio track work without this; that track is scored alone.
+Recordings with 2+ tracks are refused until `score_tracks` is set.
 
 ## Window (no typing paths)
 

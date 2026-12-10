@@ -70,3 +70,21 @@ def test_config_validation_and_overrides():
     assert cfg.with_overrides(pre_seconds=5.0, post_seconds=None).pre_seconds == 5.0
     with pytest.raises(ConfigError):
         cfg.with_overrides(sensitivity=-1.0)
+
+
+def test_score_tracks_validation():
+    assert make_config(score_tracks=[1, 2]).score_tracks == (1, 2)
+    assert make_config(score_tracks=[]).score_tracks == ()
+    for bad in ([-1], [1, 1], ["1"], 1, [True]):
+        with pytest.raises(ConfigError, match="score_tracks"):
+            make_config(score_tracks=bad)
+
+
+def test_old_track_keys_give_clear_error():
+    from conftest import base_config_data
+    from autoclip.config import parse_config
+
+    data = base_config_data()
+    data["tracks"] = {"system_track": 0, "mic_track": 1}
+    with pytest.raises(ConfigError, match="replaced by"):
+        parse_config(data)

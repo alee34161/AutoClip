@@ -89,12 +89,11 @@ def probe(path: Path) -> MediaInfo:
     )
 
 
-def select_tracks(info: MediaInfo, system_track: int, mic_track: int) -> tuple[int, ...]:
+def select_tracks(info: MediaInfo, score_tracks: tuple[int, ...]) -> tuple[int, ...]:
     """Audio tracks (0:a:N numbering) to score for this recording.
 
     - one audio stream  -> score it alone (no track config needed: nothing to confuse)
-    - two or more       -> the configured system_track and mic_track, which must be
-                           confirmed (>= 0) and exist in the file
+    - two or more       -> the configured score_tracks, which must be set and exist
     """
     n = len(info.audio_streams)
     if n == 0:
@@ -102,13 +101,12 @@ def select_tracks(info: MediaInfo, system_track: int, mic_track: int) -> tuple[i
     if n == 1:
         log.info("%s: single audio track, scoring it alone", info.path.name)
         return (0,)
-    if system_track < 0 or mic_track < 0:
+    if not score_tracks:
         raise MediaError(
-            f"{info.path.name} has {n} audio streams but [tracks] system_track / mic_track "
-            "are not confirmed in config.toml (-1). Run `python scripts/probe_tracks.py "
-            "<recording>` and set them."
+            f"{info.path.name} has {n} audio streams but [tracks] score_tracks is not set "
+            "in config.toml. Run `python scripts/probe_tracks.py <recording>` and set it."
         )
-    wanted = tuple(dict.fromkeys((system_track, mic_track)))
+    wanted = tuple(score_tracks)
     missing = [i for i in wanted if i >= n]
     if missing:
         raise MediaError(

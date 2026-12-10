@@ -103,19 +103,21 @@ loudness_high_percentile = 99.0
 "Music" = 0.0
 
 # ---------------------------------------------------------------------------
-# Audio tracks (ShadowPlay "Separate Tracks")
+# Audio tracks
 # ---------------------------------------------------------------------------
 
-# Audio stream positions (0 = first audio stream, 1 = second, ...; this is ffmpeg's
-# "0:a:N" numbering, not the absolute stream index). Find them with:
-#   python scripts/probe_tracks.py <recording>
-# -1 = NOT CONFIRMED YET: recordings with 2+ audio streams are refused until both are set.
-# Recordings with a single audio stream ('Separate Tracks' off) ignore these settings
-# and score that one stream.
-# Both tracks are scored either way (max wins); these must point at real audio streams.
+# Which audio streams to score in recordings that have more than one. Numbers are audio
+# stream positions as `python scripts/probe_tracks.py <recording>` shows them ("audio #":
+# 0 = first audio stream, 1 = second, ...; ffmpeg's "0:a:N" numbering).
+# Each listed track is scored on its own; a moment counts if ANY of them erupts (max wins).
+# Leave out tracks that hold game sound or a full mix, or game noise will trigger clips.
+#   OBS layout from the README (1 = full mix, 2 = Discord, 3 = mic) -> score_tracks = [1, 2]
+# [] = NOT CONFIRMED YET: recordings with 2+ audio streams are refused until this is set.
+# Recordings with a single audio stream ignore this setting and score that one stream.
 [tracks]
-system_track = -1   # game + Discord
-mic_track = -1      # your microphone
+# Confirmed by ear on the user's OBS test recording (2026-12-10):
+# audio # 0 = full mix (game + Discord + mic), 1 = Discord only, 2 = mic only.
+score_tracks = [1, 2]
 
 # ---------------------------------------------------------------------------
 # Resources

@@ -40,14 +40,14 @@ def test_probe_rejects_non_media(tmp_path):
 
 def test_select_tracks(two_track, one_track):
     two, one = probe(two_track), probe(one_track)
-    assert select_tracks(one, -1, -1) == (0,)  # single track: config not needed
-    assert select_tracks(one, 1, 0) == (0,)
-    with pytest.raises(MediaError, match="not confirmed"):
-        select_tracks(two, -1, -1)
-    assert select_tracks(two, 1, 0) == (1, 0)
-    assert select_tracks(two, 0, 0) == (0,)
+    assert select_tracks(one, ()) == (0,)  # single track: config not needed
+    assert select_tracks(one, (1, 2)) == (0,)
+    with pytest.raises(MediaError, match="not set"):
+        select_tracks(two, ())
+    assert select_tracks(two, (1, 0)) == (1, 0)
+    assert select_tracks(two, (1,)) == (1,)
     with pytest.raises(MediaError, match=r"\[2\]"):
-        select_tracks(two, 0, 2)
+        select_tracks(two, (0, 2))
 
 
 def test_extract_track_16k_mono_and_no_overwrite(two_track, tmp_path):

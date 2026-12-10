@@ -80,7 +80,7 @@ def score_recording(
     """Extract + score every selected track. Temp WAVs are deleted after scoring unless
     keep_work; on any failure, every temp file created here is deleted."""
     info = probe(src)
-    track_indices = select_tracks(info, cfg.system_track, cfg.mic_track)
+    track_indices = select_tracks(info, cfg.score_tracks)
     work = require_within(work_dir / src.stem, work_dir)
     check_extract_space(info, len(track_indices), work_dir, cfg.disk_margin_gb)
 

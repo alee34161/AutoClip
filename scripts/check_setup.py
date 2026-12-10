@@ -47,10 +47,10 @@ def main() -> int:
     except ConfigError as e:
         check("config.toml valid", False, str(e))
     if cfg is not None:
-        confirmed = cfg.system_track >= 0 and cfg.mic_track >= 0
-        print(f"[{'OK' if confirmed else 'NOTE':4}] audio tracks confirmed: "
-              + (f"system={cfg.system_track}, mic={cfg.mic_track}" if confirmed
-                 else "not yet (run scripts/probe_tracks.py); single-track recordings still work"))
+        confirmed = bool(cfg.score_tracks)
+        print(f"[{'OK' if confirmed else 'NOTE':4}] tracks to score: "
+              + (f"{list(cfg.score_tracks)}" if confirmed
+                 else "not set yet (run scripts/probe_tracks.py); single-track recordings still work"))
 
     cached = TFHUB_CACHE_DIR.is_dir() and any(TFHUB_CACHE_DIR.iterdir())
     print(f"[{'OK' if cached else 'NOTE':4}] YAMNet cache in models/tfhub: "
