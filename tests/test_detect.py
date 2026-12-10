@@ -4,7 +4,7 @@ import pytest
 from autoclip.detect import (
     Clip, DetectParams, Peak, PeakGroup, build_windows, combine_tracks, detect,
     effective_threshold, event_peaks, find_events, format_timestamp, merge_peaks,
-    moving_average, normalize_loudness, rank_clips, smoothing_width, top_moments,
+    moving_average, normalize_loudness, rank_clips, smoothing_width, split_span, top_moments,
     weighted_score,
 )
 
@@ -124,6 +124,7 @@ def test_merge_peaks_chains_into_groups():
     peaks = [Peak(10, 1.0), Peak(30, 2.0), Peak(55, 0.5), Peak(200, 1.0)]
     groups = merge_peaks(peaks, 30.0)
     assert groups == [PeakGroup(10, 55, Peak(30, 2.0)), PeakGroup(200, 200, Peak(200, 1.0))]
+    assert groups[0].peaks == (Peak(10, 1.0), Peak(30, 2.0), Peak(55, 0.5))
     assert [g.peak for g in merge_peaks(peaks, 0.0)] == peaks
     assert merge_peaks([], 30.0) == []
 
@@ -138,11 +139,42 @@ def test_build_windows_clamps_and_merges_overlaps():
     assert clips[1] == Clip(80.0, 120.0, 100.0, 1.0)  # clamped at end, 118 merged in
 
 
-def test_hectic_stretch_becomes_one_spanning_clip():
+def hectic():
     # a reaction every 20 s from 100 s to 400 s, strongest at 260 s
-    peaks = [Peak(float(t), 2.0 if t == 260 else 1.0) for t in range(100, 401, 20)]
-    clips = build_windows(merge_peaks(peaks, 30.0), 20, 10, 3600)
-    assert clips == [Clip(80.0, 410.0, 260.0, 2.0)]
+    return [Peak(float(t), 2.0 if t == 260 else 1.0) for t in range(100, 401, 20)]
+
+
+def test_hectic_stretch_becomes_one_spanning_clip_without_cap():
+    assert build_windows(merge_peaks(hectic(), 30.0), 20, 10, 3600) == [Clip(80.0, 410.0, 260.0, 2.0)]
+    assert build_windows(merge_peaks(hectic(), 30.0), 20, 10, 3600, max_len=0) == [Clip(80.0, 410.0, 260.0, 2.0)]
+
+
+def test_long_group_split_at_strongest_peaks():
+    clips = build_windows(merge_peaks(hectic(), 30.0), 20, 10, 3600, max_len=90)
+    assert Clip(240.0, 270.0, 260.0, 2.0) in clips  # strongest peak gets a full pre/post clip
+    assert all(c.end - c.start <= 30.0 for c in clips)
+    assert all(a.end <= b.start for a, b in zip(clips, clips[1:]))  # sorted, no overlaps
+    # every peak gets its own clip except 240 s, which is already inside the 240-270 clip
+    assert {c.peak_time for c in clips} == {float(t) for t in range(100, 401, 20)} - {240.0}
+    assert clips[0].start == 80.0 and clips[-1].end == 410.0
+
+
+def test_split_skips_peaks_inside_existing_clip():
+    clips = split_span([Peak(100, 1.0), Peak(105, 3.0), Peak(150, 0.5)], 20, 10, 0, 1000)
+    assert clips == [Clip(85.0, 115.0, 105.0, 3.0), Clip(130.0, 160.0, 150.0, 0.5)]
+
+
+def test_group_under_cap_stays_whole():
+    peaks = [Peak(100, 1.0), Peak(120, 2.0), Peak(140, 1.0)]  # span 80..150 = 70 s
+    assert build_windows(merge_peaks(peaks, 30.0), 20, 10, 3600, max_len=90) == [Clip(80.0, 150.0, 120.0, 2.0)]
+
+
+def test_cap_applies_to_windows_merged_across_groups():
+    # groups at 100-150 and 180-230 (30 s apart, not chained): windows 80-160 and 160-240
+    # touch and merge into a 160 s span > 90 s -> split
+    peaks = [Peak(t, 1.0) for t in (100.0, 125.0, 150.0, 180.0, 205.0, 230.0)]
+    clips = build_windows(merge_peaks(peaks, 30.0), 20, 10, 3600, max_len=90)
+    assert len(clips) > 1 and all(c.end - c.start <= 30.0 for c in clips)
 
 
 def test_top_moments_ignores_noise_chaining():

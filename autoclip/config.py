@@ -22,6 +22,7 @@ class Config:
     pre_seconds: float
     post_seconds: float
     merge_gap_seconds: float
+    max_clip_seconds: float
     sensitivity: float
     threshold_percentile: float
     threshold_floor: float
@@ -87,6 +88,7 @@ def parse_config(data: dict) -> Config:
         pre_seconds=_num(data, "pre_seconds"),
         post_seconds=_num(data, "post_seconds"),
         merge_gap_seconds=_num(data, "merge_gap_seconds"),
+        max_clip_seconds=_num(data, "max_clip_seconds"),
         sensitivity=_num(data, "sensitivity"),
         threshold_percentile=_num(data, "threshold_percentile"),
         threshold_floor=_num(data, "threshold_floor"),
@@ -112,6 +114,8 @@ def validate(cfg: Config) -> None:
         raise ConfigError("pre_seconds + post_seconds must be > 0 (clips would be empty)")
     if cfg.merge_gap_seconds < 0:
         raise ConfigError("merge_gap_seconds must be >= 0")
+    if cfg.max_clip_seconds < 0:
+        raise ConfigError("max_clip_seconds must be >= 0 (0 = no limit)")
     if cfg.sensitivity <= 0:
         raise ConfigError("sensitivity must be > 0")
     if not 0 <= cfg.threshold_percentile <= 100:

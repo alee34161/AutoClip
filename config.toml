@@ -34,6 +34,13 @@ post_seconds = 10.0
 # bursts of reactions into separate clips. (Clips whose windows overlap are always merged.)
 merge_gap_seconds = 30.0
 
+# Longest clip allowed (seconds). A group of chained peaks whose clip would be longer than
+# this is split at its strongest peaks instead: the strongest peak gets a normal
+# pre/post clip, then the next-strongest peak not already covered, and so on (clips never
+# overlap, each is at most pre_seconds + post_seconds long). Raise to keep long hectic
+# stretches together in one clip; lower for shorter clips. 0 = no limit.
+max_clip_seconds = 90.0
+
 # ---------------------------------------------------------------------------
 # Detection
 # ---------------------------------------------------------------------------

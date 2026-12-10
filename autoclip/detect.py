@@ -7,13 +7,13 @@ Threshold:  max(threshold_floor, percentile(smoothed, threshold_percentile)) / s
 Events:     runs of frames above threshold; each event's peak = its highest smoothed frame
 Merge:      peaks closer than merge_gap_seconds (chained) -> one group
 Windows:    [first peak - pre, last peak + post] clamped to the recording; overlapping
-            windows merged
+            windows merged; spans longer than max_clip_seconds split at their strongest peaks
 Rank:       by the strongest peak's score, highest first (it also sets the timestamp)
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Sequence
 
 import numpy as np
@@ -53,6 +53,7 @@ class DetectParams:
     merge_gap_seconds: float
     pre_seconds: float
     post_seconds: float
+    max_clip_seconds: float = 0.0  # 0 = no cap
 
 
 @dataclass(frozen=True)
@@ -149,6 +150,11 @@ class PeakGroup:
     first: float  # time of the earliest peak in the group
     last: float  # time of the latest peak in the group
     peak: Peak  # strongest peak: sets the clip's rank and timestamp
+    peaks: tuple[Peak, ...] = field(default=(), compare=False)  # all peaks, by time
+
+    @property
+    def all_peaks(self) -> tuple[Peak, ...]:
+        return self.peaks or (self.peak,)
 
 
 def merge_peaks(peaks: list[Peak], gap: float) -> list[PeakGroup]:
@@ -158,42 +164,68 @@ def merge_peaks(peaks: list[Peak], gap: float) -> list[PeakGroup]:
         return []
     ordered = sorted(peaks, key=lambda p: p.time)
     groups: list[PeakGroup] = []
-    first = best = ordered[0]
-    last_time = first.time
+    members = [ordered[0]]
     for p in ordered[1:]:
-        if p.time - last_time < gap:
-            if p.score > best.score:
-                best = p
+        if p.time - members[-1].time < gap:
+            members.append(p)
         else:
-            groups.append(PeakGroup(first.time, last_time, best))
-            first = best = p
-        last_time = p.time
-    groups.append(PeakGroup(first.time, last_time, best))
+            groups.append(_group(members))
+            members = [p]
+    groups.append(_group(members))
     return groups
 
 
-def build_windows(groups: list[PeakGroup], pre: float, post: float, duration: float) -> list[Clip]:
+def _group(members: list[Peak]) -> PeakGroup:
+    best = max(members, key=lambda p: p.score)  # ties: earliest
+    return PeakGroup(members[0].time, members[-1].time, best, tuple(members))
+
+
+def split_span(peaks: list[Peak], pre: float, post: float, lo: float, hi: float) -> list[Clip]:
+    """Split a too-long span at its strongest peaks: clip the strongest peak, then the
+    next-strongest peak not already inside a clip, and so on. A new clip is trimmed so it
+    never overlaps an earlier one; each is at most pre + post long."""
+    made: list[Clip] = []
+    for p in sorted(peaks, key=lambda p: (-p.score, p.time)):
+        t = min(max(p.time, lo), hi)
+        if any(c.start <= t <= c.end for c in made):
+            continue
+        start, end = max(lo, t - pre), min(hi, t + post)
+        for c in made:
+            if c.end <= t:
+                start = max(start, c.end)
+            if c.start >= t:
+                end = min(end, c.start)
+        if end > start:
+            made.append(Clip(start=start, end=end, peak_time=t, score=p.score))
+    return made
+
+
+def build_windows(
+    groups: list[PeakGroup], pre: float, post: float, duration: float, max_len: float = 0.0
+) -> list[Clip]:
     """Window [first - pre, last + post] per group, clamped to [0, duration]; overlapping
-    windows are merged and keep the strongest peak's time and score."""
-    clips: list[Clip] = []
+    windows are merged. A merged span longer than max_len (> 0) is split at its strongest
+    peaks (see split_span). Each clip keeps its strongest peak's time and score."""
+    spans: list[tuple[float, float, list[Peak]]] = []
     for g in sorted(groups, key=lambda g: g.first):
-        t = min(max(g.peak.time, 0.0), duration)
         start = max(0.0, min(g.first, duration) - pre)
         end = min(duration, max(g.last, 0.0) + post)
         if end <= start:
             continue
-        if clips and start <= clips[-1].end:
-            prev = clips[-1]
-            stronger = g.peak.score > prev.score
-            clips[-1] = Clip(
-                start=prev.start,
-                end=max(prev.end, end),
-                peak_time=t if stronger else prev.peak_time,
-                score=g.peak.score if stronger else prev.score,
-            )
+        if spans and start <= spans[-1][1]:
+            s0, e0, ps = spans[-1]
+            spans[-1] = (s0, max(e0, end), ps + list(g.all_peaks))
         else:
-            clips.append(Clip(start=start, end=end, peak_time=t, score=g.peak.score))
-    return clips
+            spans.append((start, end, list(g.all_peaks)))
+
+    clips: list[Clip] = []
+    for start, end, peaks in spans:
+        if max_len <= 0 or end - start <= max_len:
+            best = max(peaks, key=lambda p: p.score)  # peaks are in time order: ties -> earliest
+            clips.append(Clip(start, end, min(max(best.time, 0.0), duration), best.score))
+        else:
+            clips.extend(split_span(peaks, pre, post, start, end))
+    return sorted(clips, key=lambda c: c.start)
 
 
 def top_moments(scores: np.ndarray, times: np.ndarray, n: int, gap: float) -> list[Peak]:
@@ -258,7 +290,7 @@ def detect(
     thr = effective_threshold(smoothed, params.threshold_percentile, params.threshold_floor, params.sensitivity)
     peaks = event_peaks(smoothed, times, find_events(smoothed, thr))
     merged = merge_peaks(peaks, params.merge_gap_seconds)
-    clips = build_windows(merged, params.pre_seconds, params.post_seconds, duration)
+    clips = build_windows(merged, params.pre_seconds, params.post_seconds, duration, params.max_clip_seconds)
     return Detection(
         times=times, combined=combined, smoothed=smoothed, winner=winner,
         threshold=thr, groups=merged, clips=clips,

@@ -46,6 +46,7 @@ def detect_params(cfg: Config) -> DetectParams:
         merge_gap_seconds=cfg.merge_gap_seconds,
         pre_seconds=cfg.pre_seconds,
         post_seconds=cfg.post_seconds,
+        max_clip_seconds=cfg.max_clip_seconds,
     )
 
 
