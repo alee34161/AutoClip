@@ -55,11 +55,17 @@ sensitivity = 1.0
 # Raise (e.g. 98) for fewer clips per recording; lower (e.g. 90) for more.
 threshold_percentile = 95.0
 
-# UNCALIBRATED. Absolute floor: a frame must ALSO score at least this much, so a dull
-# session doesn't produce clips just because something was "loudest of a quiet night".
+# Absolute floor: a frame must ALSO score at least this much, so a dull session doesn't
+# produce clips just because something was "loudest of a quiet night".
 # Raise to reject weak moments everywhere; lower (or 0) to rely on the percentile alone.
 # Effective threshold = max(threshold_floor, percentile score) / sensitivity.
-threshold_floor = 0.2
+# Calibrated 2026-12-11 on an OBS session (24 hand-checked clips): 0.52 kept all 13 real
+# reactions and dropped 10 of 11 loud-talking/call-out clips (85 -> 19 clips).
+# Why 0.52: loudness alone can add at most loudness_weight (0.5), so anything above ~0.5
+# needs YAMNet to hear some laughter/shout/cheer. If you change loudness_weight, move this
+# with it (keep it a little above loudness_weight). Note: with this floor, sensitivity
+# above ~1.05 drops the threshold below 0.5 and loud talking comes back.
+threshold_floor = 0.52
 
 # UNCALIBRATED. Width (seconds) of the centered moving average applied to the per-frame
 # score before thresholding. Raise to ignore short blips and favor sustained reactions;
