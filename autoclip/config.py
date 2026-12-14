@@ -27,6 +27,7 @@ class Config:
     threshold_percentile: float
     threshold_floor: float
     smooth_seconds: float
+    unsure_percentile: float
     loudness_weight: float
     loudness_low_percentile: float
     loudness_high_percentile: float
@@ -102,6 +103,7 @@ def parse_config(data: dict) -> Config:
         threshold_percentile=_num(data, "threshold_percentile"),
         threshold_floor=_num(data, "threshold_floor"),
         smooth_seconds=_num(data, "smooth_seconds"),
+        unsure_percentile=_num(data, "unsure_percentile"),
         loudness_weight=_num(data, "loudness_weight"),
         loudness_low_percentile=_num(data, "loudness_low_percentile"),
         loudness_high_percentile=_num(data, "loudness_high_percentile"),
@@ -132,6 +134,8 @@ def validate(cfg: Config) -> None:
         raise ConfigError("threshold_floor must be >= 0")
     if cfg.smooth_seconds < 0:
         raise ConfigError("smooth_seconds must be >= 0")
+    if not 0 <= cfg.unsure_percentile <= 100:
+        raise ConfigError("unsure_percentile must be between 0 and 100 (100 = no Unsure clips)")
     if not 0 <= cfg.loudness_low_percentile < cfg.loudness_high_percentile <= 100:
         raise ConfigError("need 0 <= loudness_low_percentile < loudness_high_percentile <= 100")
     if cfg.chunk_seconds < 10:

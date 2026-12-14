@@ -15,6 +15,8 @@ Pipeline: `extract` (ffmpeg → 16 kHz mono WAV per audio track) → `score` (YA
 2. The tool writes **all plausible candidate clips** into the **review folder** set in
    `config.toml` (`review_dir`), overridable per run with `--out <dir>`.
    Each recording gets its own subfolder named after the recording's file name (without extension).
+   Inside it, an `unsure/` subfolder holds weaker candidates (top `unsure_percentile` moments
+   not in the main results) for the user to label for the step-8 classifier.
 3. Clips are named **rank + timestamp**: `03_00-41-12.mp4` = 3rd-highest score, peak moment at
    00:41:12 in the recording. Rank is zero-padded so files sort correctly.
 4. The user reviews, renames, edits, and **moves clips themselves** in Explorer. The tool has no
@@ -53,9 +55,11 @@ video, and anything derived from them as private data.
 
 - **Source recordings are read-only.** Never modify, move, rename, or delete files in the
   user's recordings folder (OBS / ShadowPlay output). The tool only *reads* them.
-- **Write only to two places:** the project's `data/` directory (temp files, scores) and the
-  review folder (`review_dir` from config, or `--out`), where only new per-recording subfolders
-  and clip files are created. Resolve paths and refuse to write anywhere else.
+- **Write only to two places:** the project's `data/` directory (temp files and scores in
+  `data/work/`; candidate lists, labels and labeled-moment embeddings in `data/labels/`; GUI
+  state) and the review folder (`review_dir` from config, or `--out`), where only new
+  per-recording subfolders (with their `unsure/` subfolder) and clip files are created.
+  Resolve paths and refuse to write anywhere else.
 - **Deletion is limited** to temp files this tool created in `data/work/`. The tool never deletes,
   moves, or renames anything in the review folder or the user's sorted clip folders. Never call
   `rm -rf`-style deletes on user-supplied paths. Never use `shutil.rmtree` outside `data/work/`.
@@ -101,7 +105,7 @@ auto-clipper/
 ├─ models/tfhub/         # YAMNet cache (gitignored)
 ├─ data/                 # gitignored
 │  ├─ work/              # temp WAVs, score CSVs, plots
-│  ├─ labels/            # (step 8) hand-labeled examples / embeddings
+│  ├─ labels/            # (step 8) per recording: candidates.json, labels, embeddings
 │  └─ clips/             # output clips
 ├─ AutoClip.bat          # double-click launcher for the GUI (.venv pythonw)
 ├─ scripts/
@@ -155,7 +159,9 @@ auto-clipper/
 - Follow the roadmap one step at a time; don't jump ahead or build later steps early.
   1. setup + smoke test → 2. test recording (OBS) / ffprobe track check → 3. extract →
   4. score → 5. calibration (plots, hand-check top moments) → 6. detect + cut → 7. cli →
-  8. optional custom classifier on YAMNet embeddings
+  8. custom classifier on YAMNet embeddings (in progress, phases: Unsure clips + candidate
+  list ✓ → GUI Label view + embeddings → training + cross-validation report → classifier
+  mode, switched on only after reviewing results with the user)
 - **Verify, don't assume.** Before claiming something works, check it against the actual
   library source/docs or run it. State uncertainty plainly. If an API detail is unverified, say so.
 - **Minimal diffs.** For small changes, describe the line(s) and make a targeted edit;
@@ -172,6 +178,8 @@ auto-clipper/
     permissive ("everything plausible"); internally it scales the detection threshold
   - `merge_gap_seconds`: peaks closer than this become one clip
   - `max_clip_seconds`: longer spans are split at their strongest peaks (0 = no cap)
+  - `unsure_percentile`: moments above this percentile of the recording's scores that aren't
+    main clips go to `unsure/` for labeling (100 = off)
   - `score_tracks`: audio stream indices to score (voice-only tracks), confirmed via ffprobe
     and by ear; required for recordings with 2+ audio streams
   - `class_weights`: per-YAMNet-class weights (positive = reaction, negative = game noise)

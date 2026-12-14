@@ -19,7 +19,7 @@ def digest(p):
 def cfg():
     # threshold tuned for a short synthetic clip with one loud event
     return make_config(score_tracks=[0, 1], threshold_percentile=50.0, threshold_floor=0.2,
-                       pre_seconds=5.0, post_seconds=3.0, disk_margin_gb=0.0)
+                       pre_seconds=5.0, post_seconds=3.0, disk_margin_gb=0.0, unsure_percentile=100.0)
 
 
 @pytest.fixture
@@ -73,6 +73,32 @@ def test_dry_run_writes_nothing(sessions, tmp_path, cfg, yamnet):
     assert results[0].status == "planned" and len(results[0].planned) == 1
     assert not review.exists()
     assert not work.exists() or not any(work.rglob("*"))
+    assert not (tmp_path / "labels").exists()  # no candidate list on dry runs
+
+
+def test_unsure_clips_and_candidate_list(tmp_path, yamnet):
+    import json
+
+    # loud tone (no reaction sound) on the scored track: below the main bar, so Unsure only
+    rec = make_video(tmp_path / "quiet night.mp4", 60, [quiet_expr(), burst_expr(30, 33)])
+    cfg = make_config(score_tracks=[0, 1], threshold_floor=0.6, unsure_percentile=90.0,
+                      pre_seconds=5.0, post_seconds=3.0, disk_margin_gb=0.0)
+    review, work = tmp_path / "review", tmp_path / "work"
+    (r,) = run([rec], cfg, review, work, dry_run=False, keep_work=False)
+    assert r.status == "ok" and r.clips_written == 0 and r.unsure_written >= 1
+    unsure_dir = review / "quiet night" / "unsure"
+    assert [p.name for p in (review / "quiet night").iterdir()] == ["unsure"]
+    assert any(29.0 <= pc.clip.peak_time <= 34.0 for pc in r.planned_unsure)
+    assert sorted(p.name for p in unsure_dir.iterdir()) == sorted(pc.filename for pc in r.planned_unsure)
+
+    cand = json.loads((tmp_path / "labels" / "quiet night" / "candidates.json").read_text(encoding="utf-8"))
+    assert cand["recording"] == str(rec.resolve()) and cand["score_tracks"] == [0, 1]
+    assert {c["set"] for c in cand["clips"]} == {"unsure"}
+    assert len(cand["clips"]) == r.unsure_written
+
+    # the recording's folder now has files -> a re-run skips it
+    (again,) = run([rec], cfg, review, work, dry_run=False, keep_work=False)
+    assert again.status == "skipped"
 
 
 def test_unconfirmed_tracks_refused_for_two_track_recording(sessions, tmp_path, yamnet):

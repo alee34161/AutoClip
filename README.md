@@ -107,6 +107,12 @@ python -m autoclip <recording-or-folder> [--out DIR] [--sensitivity X] [--pre S]
 - `--sensitivity`: higher = more candidate clips (2.0 halves the threshold).
 - `--keep-work` keeps the temporary WAVs in `data/work/` (normally deleted after scoring).
 
+Besides the main clips, each recording also gets an **`unsure\`** subfolder: every other
+loudness spike or weak reaction (the top 5% of the recording's moments, `unsure_percentile`
+in `config.toml`). These are for labeling, so a classifier can learn what *your* clip-worthy
+moments sound like (in progress). The run also saves the list of clips it made (timestamps,
+scores, file names only) to `data/labels/<recording>/candidates.json`; dry runs don't.
+
 What the tool will **not** do:
 - It never modifies, moves or deletes your recordings.
 - It never touches clips after writing them. Review, rename and move them yourself.

@@ -283,7 +283,8 @@ class App:
                           emit=lambda text: self.q.put(("text", text)))
             self.q.put(("text", format_summary(results, dry_run)))
             errors = sum(r.status == "error" for r in results)
-            status = f"Done: {sum(r.clips_written for r in results)} clip(s) written" if not dry_run else "Dry run done"
+            status = (f"Done: {sum(r.clips_written for r in results)} clip(s) + "
+                      f"{sum(r.unsure_written for r in results)} unsure written") if not dry_run else "Dry run done"
             if errors:
                 status += f", {errors} error(s)"
             self.last_open_target = folder_to_open(review_dir, recordings)

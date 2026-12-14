@@ -1,13 +1,16 @@
 """Per-recording pipeline: probe -> extract -> score -> detect -> cut.
 
-Writes only to work_dir (temp WAVs, score CSV) and review_dir/<recording name>/ (clips).
+Writes only to work_dir (temp WAVs, score CSV), the labels dir next to it (candidate list for
+labeling) and review_dir/<recording name>/ (clips, plus an unsure/ subfolder).
 Never modifies the source recording.
 """
 
 from __future__ import annotations
 
+import json
 import logging
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
 
@@ -21,6 +24,8 @@ from autoclip.score import TrackScores, Yamnet, score_wav, write_scores_csv
 log = logging.getLogger(__name__)
 
 SCORES_CSV = "scores.csv"
+CANDIDATES_JSON = "candidates.json"
+UNSURE_DIR = "unsure"
 
 
 @dataclass
@@ -31,6 +36,9 @@ class RecordingResult:
     planned: list[PlannedClip] = field(default_factory=list)
     clips_written: int = 0
     threshold: float | None = None
+    planned_unsure: list[PlannedClip] = field(default_factory=list)
+    unsure_written: int = 0
+    unsure_threshold: float | None = None
 
 
 def detect_params(cfg: Config) -> DetectParams:
@@ -47,6 +55,7 @@ def detect_params(cfg: Config) -> DetectParams:
         pre_seconds=cfg.pre_seconds,
         post_seconds=cfg.post_seconds,
         max_clip_seconds=cfg.max_clip_seconds,
+        unsure_percentile=cfg.unsure_percentile,
     )
 
 
@@ -133,22 +142,71 @@ def process_recording(
         src, cfg, get_yamnet, work_dir, keep_work, write_csv=(not dry_run) or keep_work
     )
     det = run_detection(tracks, info.duration, cfg)
-    planned = rank_clips(det.clips, src.suffix.lower())
-    result = RecordingResult(src, "planned" if dry_run else "ok", planned=planned, threshold=det.threshold)
-    if dry_run or not planned:
-        if not planned:
-            result.message = "no moments above threshold"
+    ext = src.suffix.lower()
+    planned = rank_clips(det.clips, ext)
+    planned_unsure = rank_clips(det.unsure_clips, ext)
+    result = RecordingResult(
+        src, "planned" if dry_run else "ok", planned=planned, threshold=det.threshold,
+        planned_unsure=planned_unsure, unsure_threshold=det.unsure_threshold,
+    )
+    if not planned:
+        result.message = "no moments above threshold"
+    if dry_run or not (planned or planned_unsure):
         return result
 
-    check_cut_space(det.clips, info.size_bytes, info.duration, review_dir, cfg.disk_margin_gb)
+    check_cut_space(det.clips + det.unsure_clips, info.size_bytes, info.duration, review_dir, cfg.disk_margin_gb)
     out_dir = require_within(out_dir, review_dir)
-    out_dir.mkdir(parents=True, exist_ok=True)
-    for pc in planned:
-        try:
-            cut_clip(src, out_dir / pc.filename, pc.clip.start, pc.clip.end, review_dir)
-        except CutError as e:
-            result.status = "error"
-            result.message = f"{e} ({result.clips_written}/{len(planned)} clips written)"
-            return result
-        result.clips_written += 1
+    labels_dir = labels_dir_for(work_dir)
+    write_candidates(labels_dir / src.stem / CANDIDATES_JSON, src, info, cfg, planned, planned_unsure, labels_dir)
+
+    for folder, clips, counter in ((out_dir, planned, "clips_written"),
+                                   (out_dir / UNSURE_DIR, planned_unsure, "unsure_written")):
+        if not clips:
+            continue
+        folder.mkdir(parents=True, exist_ok=True)
+        for pc in clips:
+            try:
+                cut_clip(src, folder / pc.filename, pc.clip.start, pc.clip.end, review_dir)
+            except CutError as e:
+                result.status = "error"
+                result.message = (f"{e} ({result.clips_written}/{len(planned)} clips, "
+                                  f"{result.unsure_written}/{len(planned_unsure)} unsure written)")
+                return result
+            setattr(result, counter, getattr(result, counter) + 1)
     return result
+
+
+def labels_dir_for(work_dir: Path) -> Path:
+    """data/labels next to data/work (tests pass a temporary work_dir)."""
+    return work_dir.parent / "labels"
+
+
+def write_candidates(
+    path: Path,
+    src: Path,
+    info: MediaInfo,
+    cfg: Config,
+    planned: list[PlannedClip],
+    planned_unsure: list[PlannedClip],
+    labels_dir: Path,
+) -> Path:
+    """Save the clip list (timestamps, scores, file names only) for the Label view."""
+    path = require_within(path, labels_dir)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    clips = [
+        {"set": name, "rank": pc.rank, "filename": pc.filename, "start": round(pc.clip.start, 3),
+         "end": round(pc.clip.end, 3), "peak_time": round(pc.clip.peak_time, 3), "score": round(pc.clip.score, 4)}
+        for name, group in (("main", planned), (UNSURE_DIR, planned_unsure)) for pc in group
+    ]
+    data = {
+        "version": 1,
+        "recording": str(src.resolve()),
+        "recording_size": info.size_bytes,
+        "duration": info.duration,
+        "score_tracks": list(cfg.score_tracks),
+        "created": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "clips": clips,
+    }
+    path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    log.info("candidate list saved to %s", path)
+    return path

@@ -50,14 +50,21 @@ def check_review_dir(review_dir: Path) -> None:
         raise ValueError(f"review folder must not be inside {WORK_DIR}")
 
 
+def _plan_lines(planned) -> list[str]:
+    return [
+        f"  #{pc.rank:<3} {pc.filename:<24} peak {format_timestamp(pc.clip.peak_time)}  "
+        f"score {pc.clip.score:.3f}  window {pc.clip.start:8.1f}-{pc.clip.end:8.1f} s "
+        f"({pc.clip.end - pc.clip.start:.0f} s)"
+        for pc in planned
+    ]
+
+
 def format_plan(result: RecordingResult) -> str:
     lines = [f"{result.recording.name}: {len(result.planned)} clip(s), threshold {result.threshold:.3f}"]
-    for pc in result.planned:
-        c = pc.clip
-        lines.append(
-            f"  #{pc.rank:<3} {pc.filename:<24} peak {format_timestamp(c.peak_time)}  "
-            f"score {c.score:.3f}  window {c.start:8.1f}-{c.end:8.1f} s ({c.end - c.start:.0f} s)"
-        )
+    lines += _plan_lines(result.planned)
+    if result.unsure_threshold is not None:
+        lines.append(f"  unsure/: {len(result.planned_unsure)} clip(s), bar {result.unsure_threshold:.3f}")
+        lines += ["  " + line for line in _plan_lines(result.planned_unsure)]
     return "\n".join(lines)
 
 
@@ -65,9 +72,9 @@ def format_summary(results: list[RecordingResult], dry_run: bool) -> str:
     lines = ["", "Summary" + (" (dry run, nothing written)" if dry_run else "") + ":"]
     for r in results:
         if r.status == "planned":
-            detail = f"{len(r.planned)} clip(s) planned"
+            detail = f"{len(r.planned)} clip(s) + {len(r.planned_unsure)} unsure planned"
         elif r.status == "ok":
-            detail = f"{r.clips_written} clip(s) written"
+            detail = f"{r.clips_written} clip(s) + {r.unsure_written} unsure written"
         else:
             detail = r.status
         if r.message:
@@ -75,9 +82,11 @@ def format_summary(results: list[RecordingResult], dry_run: bool) -> str:
         lines.append(f"  [{r.status.upper():7}] {r.recording.name}: {detail}")
     counts = {s: sum(r.status == s for r in results) for s in ("ok", "planned", "skipped", "error")}
     written = sum(r.clips_written for r in results)
+    unsure = sum(r.unsure_written for r in results)
     lines.append(
         f"  {len(results)} recording(s): {counts['ok'] + counts['planned']} done, "
-        f"{counts['skipped']} skipped, {counts['error']} error(s); {written} clip(s) written"
+        f"{counts['skipped']} skipped, {counts['error']} error(s); {written} clip(s) + "
+        f"{unsure} unsure written"
     )
     return "\n".join(lines)
 

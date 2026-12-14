@@ -4,8 +4,8 @@ import pytest
 from autoclip.detect import (
     Clip, DetectParams, Peak, PeakGroup, build_windows, combine_tracks, detect,
     effective_threshold, event_peaks, find_events, format_timestamp, merge_peaks,
-    moving_average, normalize_loudness, rank_clips, smoothing_width, split_span, top_moments,
-    weighted_score,
+    find_unsure, moving_average, normalize_loudness, rank_clips, smoothing_width, split_span,
+    top_moments, unsure_threshold, weighted_score,
 )
 
 HOP = 0.48
@@ -175,6 +175,40 @@ def test_cap_applies_to_windows_merged_across_groups():
     peaks = [Peak(t, 1.0) for t in (100.0, 125.0, 150.0, 180.0, 205.0, 230.0)]
     clips = build_windows(merge_peaks(peaks, 30.0), 20, 10, 3600, max_len=90)
     assert len(clips) > 1 and all(c.end - c.start <= 30.0 for c in clips)
+
+
+def test_unsure_threshold():
+    s = np.linspace(0, 1, 101)
+    assert unsure_threshold(s, 95) == pytest.approx(0.95)
+    assert unsure_threshold(s, 100) is None
+    assert unsure_threshold(np.zeros(0), 95) is None
+
+
+def test_find_unsure_skips_peaks_inside_main_clips():
+    times = np.arange(0, 600, 0.5)
+    s = np.zeros(times.size)
+    for t, v in [(100, 0.9), (300, 0.4), (500, 0.45)]:
+        s[np.argmin(np.abs(times - t))] = v
+    main = [Clip(80.0, 110.0, 100.0, 0.9)]
+    unsure = find_unsure(s, times, 0.3, main, 20, 10, 600, 30, 90)
+    assert [c.peak_time for c in unsure] == [300.0, 500.0]
+
+
+def test_detect_puts_weaker_moments_in_unsure():
+    times = frames(600)
+    z = np.zeros(times.size)
+    db = np.full(times.size, -70.0)
+    laugh = z.copy()
+    laugh[(times > 100) & (times < 103)] = 1.0  # strong reaction -> main
+    # loud but no reaction -> unsure only (10 s, so it's within the loudest 1% of frames)
+    db[(times > 400) & (times < 410)] = -10.0
+    det = detect([{"Laughter": laugh, "Music": z}], [db], times, 600.0,
+                 params(threshold_floor=0.52, unsure_percentile=95.0))
+    assert len(det.clips) == 1 and 100 <= det.clips[0].peak_time <= 103
+    assert len(det.unsure_clips) == 1 and 400 <= det.unsure_clips[0].peak_time <= 410
+    none = detect([{"Laughter": laugh, "Music": z}], [db], times, 600.0,
+                  params(threshold_floor=0.52, unsure_percentile=100.0))
+    assert none.unsure_clips == [] and none.unsure_threshold is None
 
 
 def test_top_moments_ignores_noise_chaining():

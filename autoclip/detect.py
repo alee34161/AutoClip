@@ -9,6 +9,8 @@ Merge:      peaks closer than merge_gap_seconds (chained) -> one group
 Windows:    [first peak - pre, last peak + post] clamped to the recording; overlapping
             windows merged; spans longer than max_clip_seconds split at their strongest peaks
 Rank:       by the strongest peak's score, highest first (it also sets the timestamp)
+Unsure:     moments above the recording's unsure_percentile score (no floor) whose peak isn't
+            in a main clip; written separately for labeling
 """
 
 from __future__ import annotations
@@ -54,6 +56,7 @@ class DetectParams:
     pre_seconds: float
     post_seconds: float
     max_clip_seconds: float = 0.0  # 0 = no cap
+    unsure_percentile: float = 100.0  # 100 = no Unsure clips
 
 
 @dataclass(frozen=True)
@@ -65,6 +68,8 @@ class Detection:
     threshold: float
     groups: list["PeakGroup"]
     clips: list[Clip]
+    unsure_threshold: float | None = None
+    unsure_clips: list[Clip] = field(default_factory=list)
 
 
 def normalize_loudness(db: np.ndarray, low_pct: float, high_pct: float) -> np.ndarray:
@@ -228,6 +233,31 @@ def build_windows(
     return sorted(clips, key=lambda c: c.start)
 
 
+def unsure_threshold(scores: np.ndarray, percentile: float) -> float | None:
+    """Bar for Unsure clips: the recording's own percentile score (no floor, no sensitivity).
+    None when percentile >= 100 (Unsure turned off)."""
+    if percentile >= 100 or scores.size == 0:
+        return None
+    return float(np.percentile(scores, percentile))
+
+
+def find_unsure(
+    scores: np.ndarray,
+    times: np.ndarray,
+    threshold: float,
+    main: list[Clip],
+    pre: float,
+    post: float,
+    duration: float,
+    merge_gap: float,
+    max_len: float,
+) -> list[Clip]:
+    """Moments above the Unsure bar whose peak isn't already inside a main clip."""
+    peaks = event_peaks(scores, times, find_events(scores, threshold))
+    peaks = [p for p in peaks if not any(c.start <= p.time <= c.end for c in main)]
+    return build_windows(merge_peaks(peaks, merge_gap), pre, post, duration, max_len)
+
+
 def top_moments(scores: np.ndarray, times: np.ndarray, n: int, gap: float) -> list[Peak]:
     """The n strongest moments regardless of threshold (for calibration): repeatedly take the
     highest frame and ignore frames within `gap` seconds of it."""
@@ -291,7 +321,12 @@ def detect(
     peaks = event_peaks(smoothed, times, find_events(smoothed, thr))
     merged = merge_peaks(peaks, params.merge_gap_seconds)
     clips = build_windows(merged, params.pre_seconds, params.post_seconds, duration, params.max_clip_seconds)
+    u_thr = unsure_threshold(smoothed, params.unsure_percentile)
+    unsure = [] if u_thr is None else find_unsure(
+        smoothed, times, u_thr, clips, params.pre_seconds, params.post_seconds, duration,
+        params.merge_gap_seconds, params.max_clip_seconds,
+    )
     return Detection(
         times=times, combined=combined, smoothed=smoothed, winner=winner,
-        threshold=thr, groups=merged, clips=clips,
+        threshold=thr, groups=merged, clips=clips, unsure_threshold=u_thr, unsure_clips=unsure,
     )

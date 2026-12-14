@@ -67,6 +67,13 @@ threshold_percentile = 95.0
 # above ~1.05 drops the threshold below 0.5 and loud talking comes back.
 threshold_floor = 0.52
 
+# Unsure clips: besides the main results, every moment in the top (100 - this)% of the
+# recording's scores that didn't make the main results is cut into an "unsure" subfolder
+# (<review folder>\<recording>\unsure\), for you to label so the classifier can learn.
+# It ignores threshold_floor and sensitivity. 95 = top 5% of moments (~"every loudness
+# spike"). Lower for more Unsure clips, raise for fewer; 100 = no Unsure clips.
+unsure_percentile = 95.0
+
 # UNCALIBRATED. Width (seconds) of the centered moving average applied to the per-frame
 # score before thresholding. Raise to ignore short blips and favor sustained reactions;
 # lower to catch brief ones (one YAMNet frame is ~0.48 s; values below that = no smoothing).
