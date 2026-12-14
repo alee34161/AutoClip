@@ -157,7 +157,8 @@ def process_recording(
     check_cut_space(det.clips + det.unsure_clips, info.size_bytes, info.duration, review_dir, cfg.disk_margin_gb)
     out_dir = require_within(out_dir, review_dir)
     labels_dir = labels_dir_for(work_dir)
-    write_candidates(labels_dir / src.stem / CANDIDATES_JSON, src, info, cfg, planned, planned_unsure, labels_dir)
+    write_candidates(labels_dir / src.stem / CANDIDATES_JSON, src, info,
+                     [t.audio_index for t in tracks], planned, planned_unsure, labels_dir)
 
     for folder, clips, counter in ((out_dir, planned, "clips_written"),
                                    (out_dir / UNSURE_DIR, planned_unsure, "unsure_written")):
@@ -185,7 +186,7 @@ def write_candidates(
     path: Path,
     src: Path,
     info: MediaInfo,
-    cfg: Config,
+    scored_tracks: list[int],
     planned: list[PlannedClip],
     planned_unsure: list[PlannedClip],
     labels_dir: Path,
@@ -203,7 +204,7 @@ def write_candidates(
         "recording": str(src.resolve()),
         "recording_size": info.size_bytes,
         "duration": info.duration,
-        "score_tracks": list(cfg.score_tracks),
+        "score_tracks": scored_tracks,  # tracks actually scored (single-track files: [0])
         "created": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "clips": clips,
     }

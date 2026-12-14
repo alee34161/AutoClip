@@ -1,5 +1,6 @@
 """Path safety: the tool writes only to data/ and the review folder, and deletes only its own
-temp files in data/work/."""
+temp files in data/work/ plus, when the user clears a label, that moment's embedding file in
+data/labels/<recording>/embeddings/ (CLAUDE.md §2)."""
 
 from __future__ import annotations
 
@@ -12,6 +13,7 @@ log = logging.getLogger(__name__)
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DATA_DIR = REPO_ROOT / "data"
 WORK_DIR = DATA_DIR / "work"
+LABELS_DIR = DATA_DIR / "labels"
 MODELS_DIR = REPO_ROOT / "models"
 TFHUB_CACHE_DIR = MODELS_DIR / "tfhub"
 
@@ -41,10 +43,11 @@ def require_within(path: Path, *roots: Path) -> Path:
 
 
 def safe_unlink(path: Path, work_dir: Path) -> None:
-    """Delete a single temp file, only if it lies inside `work_dir`. Never deletes folders."""
+    """Delete a single file, only if it lies inside `work_dir` (the folder deletion is allowed
+    in: data/work/, or one recording's embeddings folder). Never deletes folders."""
     resolved = path.resolve()
     if not is_within(resolved, work_dir) or resolved == work_dir.resolve():
-        raise UnsafePathError(f"refusing to delete {resolved}: not a temp file in {work_dir}")
+        raise UnsafePathError(f"refusing to delete {resolved}: not a file inside {work_dir}")
     if resolved.is_file():
         resolved.unlink()
         log.debug("deleted temp file %s", resolved)

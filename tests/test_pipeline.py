@@ -54,6 +54,10 @@ def test_batch_run(sessions, tmp_path, cfg, yamnet):
     assert single.status == "ok" and single.clips_written == 1
     assert (review / "single" / single.planned[0].filename).suffix == ".mkv"
     assert 11.0 <= single.planned[0].clip.peak_time <= 15.0
+    # candidate list records the track actually scored ([0]), not config score_tracks ([0, 1])
+    from autoclip.labels import load_candidates
+
+    assert load_candidates(tmp_path / "labels", "single", cfg.recording_extensions).score_tracks == (0,)
 
     assert all(digest(r) == before[r] for r in recs)  # sources untouched
     assert not list(work.rglob("*.wav"))  # temp WAVs cleaned
@@ -95,6 +99,10 @@ def test_unsure_clips_and_candidate_list(tmp_path, yamnet):
     assert cand["recording"] == str(rec.resolve()) and cand["score_tracks"] == [0, 1]
     assert {c["set"] for c in cand["clips"]} == {"unsure"}
     assert len(cand["clips"]) == r.unsure_written
+    from autoclip.labels import load_candidates  # the Label view can read what the run wrote
+
+    assert len(load_candidates(tmp_path / "labels", "quiet night", cfg.recording_extensions).clips) \
+        == r.unsure_written
 
     # the recording's folder now has files -> a re-run skips it
     (again,) = run([rec], cfg, review, work, dry_run=False, keep_work=False)

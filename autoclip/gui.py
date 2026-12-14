@@ -174,6 +174,9 @@ class App:
         self.btn_run.pack(side="left", padx=6)
         self.btn_open = ttk.Button(actions, text="Open review folder", command=self.open_review)
         self.btn_open.pack(side="left")
+        self.btn_label = ttk.Button(actions, text="Label clips...", command=self.open_labeler)
+        self.btn_label.pack(side="left", padx=6)
+        self.label_window = None
         self.status = ttk.Label(actions, text="Ready")
         self.status.pack(side="right")
 
@@ -307,6 +310,18 @@ class App:
         self.root.after(100, self.poll)
 
     # -- misc ----------------------------------------------------------------
+    def open_labeler(self) -> None:
+        from autoclip.label_gui import LabelWindow
+
+        if self.label_window is not None and self.label_window.win.winfo_exists():
+            self.label_window.refresh_recordings()
+            self.label_window.win.lift()
+            return
+        self.label_window = LabelWindow(
+            self.root, lambda: Path(clean_path_text(self.review_var.get())).resolve(),
+            self.base_cfg.recording_extensions,
+        )
+
     def open_review(self) -> None:
         from tkinter import messagebox
 

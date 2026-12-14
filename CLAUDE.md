@@ -60,7 +60,9 @@ video, and anything derived from them as private data.
   state) and the review folder (`review_dir` from config, or `--out`), where only new
   per-recording subfolders (with their `unsure/` subfolder) and clip files are created.
   Resolve paths and refuse to write anywhere else.
-- **Deletion is limited** to temp files this tool created in `data/work/`. The tool never deletes,
+- **Deletion is limited** to temp files this tool created in `data/work/`, plus one case the user
+  approved: when the user clears a label in the Label window, that moment's embedding file in
+  `data/labels/<recording>/embeddings/` is deleted. The tool never deletes,
   moves, or renames anything in the review folder or the user's sorted clip folders. Never call
   `rm -rf`-style deletes on user-supplied paths. Never use `shutil.rmtree` outside `data/work/`.
 - **No overwriting.** If a recording's review subfolder already exists and contains files, stop
@@ -108,6 +110,10 @@ auto-clipper/
 │  ├─ labels/            # (step 8) per recording: candidates.json, labels, embeddings
 │  └─ clips/             # output clips
 ├─ AutoClip.bat          # double-click launcher for the GUI (.venv pythonw)
+├─ .claude/agents/       # planner, reviewer, security-reviewer, doc-writer (§7)
+├─ docs/
+│  ├─ decisions.md       # design decisions made with the user, and why
+│  └─ changes/           # one summary per large change
 ├─ scripts/
 │  ├─ check_setup.py     # smoke test
 │  ├─ probe_tracks.py    # list a recording's audio streams (metadata only)
@@ -123,7 +129,9 @@ auto-clipper/
    ├─ cut.py
    ├─ pipeline.py        # per-recording probe → extract → score → detect → cut
    ├─ cli.py
-   └─ gui.py
+   ├─ gui.py
+   ├─ labels.py          # step 8: candidate lists, labels, labeled-moment embeddings
+   └─ label_gui.py       # step 8: Label window
 ```
 
 ## 5. Facts to rely on (and to re-verify, not assume)
@@ -190,3 +198,36 @@ auto-clipper/
 - CLI shape: `python -m autoclip <file-or-folder> [--out DIR] [--sensitivity X]
   [--pre S] [--post S] [--dry-run] [--keep-work]`. `--dry-run` prints planned clips
   (rank, timestamp, score, window) without writing anything.
+
+## 7. Agent workflow
+
+**The main session is the developer.** It talks with the user, writes all code, tests and
+config (minimal diffs, nothing beyond the request or approved plan, synthetic tests, never
+commits without the user's OK), and hands work to four subagents in `.claude/agents/`, which
+the user authorizes it to use as described here. Subagents can't start other subagents or ask
+the user questions, so the main session relays every `NEEDS CLARIFICATION` / open question to
+the user and never answers design questions itself.
+
+| Who | Role | Edits files? |
+|---|---|---|
+| main session | developer: writes all code/tests/config; talks with the user | yes |
+| `planner` | plans large changes with the user (optional, when the user wants a plan) | no |
+| `reviewer` | checks scope, CLAUDE.md rules, recorded decisions, correctness, tests | no |
+| `security-reviewer` | code, privacy, git, docs, dependencies, agent/settings safety | no |
+| `doc-writer` | change summaries in `docs/changes/`, decision log `docs/decisions.md` | docs only |
+
+**Small change** (a few lines, no new behavior, config key, file, dependency or data handling,
+and not touching privacy/safety-sensitive code): main session writes it → `reviewer`.
+
+**Large change** (anything else, including any change to path handling, subprocesses,
+deletion, network, stored data, git/agent settings, dependencies): optional `planner` (with
+the user) → user approves the plan → main session writes it → `reviewer` +
+`security-reviewer` → main session fixes findings → re-review until both pass → `doc-writer`.
+
+- The main session states whether it classifies a change as small or large, and why.
+- Findings the main session disagrees with, and any reviewer/security disagreement, go to the
+  user.
+- Agents never commit or push. The main session commits only after the reviews pass and the
+  user says so.
+- Decisions the user makes are recorded by the `doc-writer` in `docs/decisions.md`; the
+  reviewers check changes against that log.

@@ -90,6 +90,26 @@ The window remembers the last folder you browsed, the review folder and the thre
 in `data/gui_state.json` (gitignored). It follows the same rules as the command line:
 recordings are only read, and existing clip folders are never overwritten.
 
+## Labeling clips (for the custom classifier)
+
+Click **Label clips...** in the window. Pick a recording (only recordings clipped with a real
+run, not a dry run, appear). For each clip:
+
+1. **Open clip** (Enter, or double-click) plays it in your default player.
+2. Mark it **Clip** (1), **Include** (2) or **No** (3); **Clear** (0) removes the label and
+   deletes that moment's saved embedding.
+   - *Clip*: clip-worthy.
+   - *Include*: not a clip, but you want moments like it in the results.
+   - *No*: you don't want it.
+3. The next clip is selected automatically. Tick **Only unlabeled** to see what's left.
+
+Labels are saved immediately to `data/labels/<recording>/labels.json`. For each labeled
+moment the window also computes YAMNet embeddings (a numeric summary of 20 s of sound around
+the peak) from the **recording itself**, in the background; the status line shows progress.
+So keep the recording until its labeled moments show as saved. Clips can be renamed or moved
+freely; labeling only needs them to watch. Labels describe moments, never who spoke, and all
+of it stays in `data/` (never committed).
+
 ## Command line
 
 ```powershell

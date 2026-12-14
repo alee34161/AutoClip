@@ -75,5 +75,32 @@ def test_cut_keeps_all_tracks_and_never_overwrites(two_track, tmp_path):
         cut_clip(two_track, tmp_path / "x.mp4", 0.0, 2.0, review)
 
 
+def test_every_ffmpeg_call_reads_local_files_only(tmp_path, monkeypatch):
+    """-protocol_whitelist file comes before the input in ffprobe/extract/cut/embedding calls."""
+    import subprocess
+
+    from autoclip import cut, extract, labels
+
+    calls = []
+
+    def fake_run(cmd, **kwargs):
+        calls.append(cmd)
+        raise subprocess.CalledProcessError(1, cmd, output=b"", stderr=b"stop")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    src = tmp_path / "s.mp4"
+    src.write_bytes(b"x")
+    for call in (lambda: extract.probe(src),
+                 lambda: extract.extract_track(src, 0, tmp_path / "w" / "t.wav", tmp_path / "w"),
+                 lambda: cut.cut_clip(src, tmp_path / "r" / "c.mp4", 0, 1, tmp_path / "r"),
+                 lambda: labels.read_audio_segment(src, 0, 0, 1)):
+        with pytest.raises(Exception):
+            call()
+    assert len(calls) == 4
+    for cmd in calls:
+        i = cmd.index("-protocol_whitelist")
+        assert cmd[i + 1] == "file" and i < cmd.index(str(src))
+
+
 def test_estimate_clip_bytes():
     assert estimate_clip_bytes([Clip(0, 30, 10, 1.0)], 3600 * 1000, 3600.0) == 40 * 1000

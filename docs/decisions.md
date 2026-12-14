@@ -1,0 +1,108 @@
+# Design decisions
+
+Decisions made with the user, and why. Newest entries go at the end of each section. A
+replaced decision is marked "superseded by ..." instead of being deleted. Reviewers check
+changes against this log. No private data here: no recording names, session times, friends,
+personal paths, or per-clip verdicts.
+
+Seeded on 2026-12-14 from the project's history; earlier entries are dated by when they were
+decided.
+
+## Workflow and scope
+- **2026-12-10 – Build all pipeline code first, calibrate after.** The user chose to write all
+  modules with tests first and set data-dependent values with real recordings afterwards.
+- **2026-12-10 – User-facing choices are asked, not assumed.** The user wants design and data
+  choices put to them as questions with options.
+- **2026-12-14 – Agent workflow** (CLAUDE.md §7): the main session is the developer (the user
+  interacts with it most); subagents are planner (optional, large changes), reviewer, security
+  reviewer, doc writer. Small changes: main session + reviewer. Large changes: full pipeline.
+  Doc writer uses a cheaper model (Sonnet); others use the main session's model. Generic
+  versions also live in the user's own agent folder for other projects and ask for project
+  rules on first use. A separate developer agent was created and then removed at the user's
+  request.
+
+## Recording setup
+- **2026-12-10 – Record with OBS, not ShadowPlay.** The NVIDIA App recorded a silent mic track
+  with the user's headset despite all settings checks; OBS records it correctly.
+- **2026-12-10 – OBS track layout:** track 1 = full mix (game + Discord + mic) for watching,
+  track 2 = Discord only, track 3 = mic only. Confirmed by ear. Clips keep all tracks.
+- **2026-12-10 – Score only voice tracks** (`score_tracks = [1, 2]`, audio stream numbering
+  from 0). The full mix is not scored so game noise can't trigger clips. Replaced the earlier
+  ShadowPlay `system_track`/`mic_track` pair.
+- **2026-12-10 – Single-track recordings** are scored alone, without track configuration.
+- **2026-12-10 – Container/encoder:** MKV (crash-safe) or Hybrid MP4 recommended; NVENC H.264
+  for compatibility, since clips are stream-copied and keep the recording's codec.
+- **2026-12-11 – Friends' Discord settings are not changed** for this tool (e.g. noise
+  suppression), even though it likely hides friends' laughter from detection.
+
+## Detection
+- **2026-12-10 – Score = Σ(class weight × YAMNet probability) + loudness weight × loudness**,
+  loudness normalized per recording and per track (relative), so mic volume differences don't
+  matter.
+- **2026-12-10 – Tracks combined by frame-wise maximum.** Re-examined 2026-12-14: a weighted
+  sum (whole scores or reaction evidence only, several weights) was simulated on two labeled
+  sessions and did not separate real clips from the user laughing alone, because friends'
+  reactions barely register on the Discord track. Max kept; per-track weights not added.
+- **2026-12-10 – Threshold = max(absolute floor, recording's percentile) ÷ sensitivity**, after
+  a centered moving average. One user-facing knob (`sensitivity`, higher = more clips).
+- **2026-12-11 – `threshold_floor = 0.52`.** Calibrated on the first OBS session (24
+  hand-checked clips): kept 13 of 13 real reactions, dropped 10 of 11 loud talking/call-outs
+  (85 → 19 clips). It sits just above `loudness_weight` (0.5) so loudness alone never makes a
+  clip. Sensitivity above ~1.05 brings loud talking back.
+- **2026-12-10 – Rank clips by peak frame score**; no cap on the number of clips.
+- **2026-12-10 – Peaks closer than `merge_gap_seconds` (30 s) chain into one clip spanning
+  first peak − pre to last peak + post**, so nothing in a burst is lost.
+- **2026-12-11 – `max_clip_seconds = 90`:** longer spans are split at their strongest peaks
+  into non-overlapping pre/post clips.
+- **2026-12-10 – Clip window 20 s before / 10 s after the peak** in config (the user often uses
+  10 s / 10 s in the GUI); every run rescores from scratch; dry runs keep nothing.
+
+## Output and tools
+- **2026-12-10 – Review folder** with one subfolder per recording; clips named
+  `<rank>_<HH-MM-SS>` with the recording's extension; existing non-empty subfolders are
+  skipped, never overwritten.
+- **2026-12-10 – Simple tkinter GUI** with file/folder pickers, launched by `AutoClip.bat`;
+  remembers last folders and settings in `data/gui_state.json`.
+
+## Custom classifier (roadmap step 8)
+- **2026-12-14 – Build a custom classifier** because the user often laughs alone on mic and the
+  hand-set formula can't tell that apart from shared moments.
+- **2026-12-14 – It will replace the hand-set scoring**, but only switched on after the training
+  results are reviewed together with the user.
+- **2026-12-14 – Labels Clip / Include / No** in a GUI Label view; Clip and Include are positive,
+  Clip weighted higher.
+- **2026-12-14 – Embeddings stored only for labeled moments** (±10 s around the peak, per scored
+  track), computed from the recording at labeling time, in `data/labels/`.
+- **2026-12-14 – Logistic regression first** (numpy, no new dependency), behind a swappable
+  interface; switch to a stronger model if it isn't powerful enough.
+- **2026-12-14 – Training uses only what the user labels**; no automatic background samples.
+- **2026-12-14 – Unsure clips:** every recording also gets an `unsure/` subfolder with all
+  moments in its top 5% (`unsure_percentile = 95`) that aren't main clips, for labeling. Once
+  the classifier is on, Unsure will hold the moments it is least sure about.
+- **2026-12-14 – Clearing a label deletes that moment's embedding file** (CLAUDE.md §2 deletion
+  rule extended for exactly this case). Reason: keep only data that is needed.
+- **2026-12-14 – Label window extras kept:** auto-advance toggle, Refresh button, and peak
+  time/score/updated timestamp stored per label. Reason: not recorded beyond the user's choice
+  to keep them.
+- **2026-12-14 – The ±10 s embedding window is fixed in code, not config.** Reason: it defines
+  the stored data format; changing it would mix window sizes across saved embeddings.
+
+## Safety and privacy
+- **2026-12-14 – All ffmpeg/ffprobe calls read local files only** (`-protocol_whitelist file`).
+  Reason: defense in depth against crafted files.
+- **2026-12-14 – Candidate lists are validated and opened clips are confined** to the
+  recording's clip folder (exact clip naming, allowed recording extension, clip set main or
+  unsure). Reason: from the security review.
+- **2026-12-14 – No dependency vulnerability scan for now;** revisit when updating
+  dependencies.
+- **2026-12-14 – Open, pending the user:** clean up leftover temp (`.part`) files after a failed
+  save; refuse symlinked/junction folders in `data/`; refuse network-share recording paths.
+
+## Agent settings
+- **2026-12-14 – The planner agent keeps web page fetching (WebFetch).** Reason: user's choice,
+  to read full documentation; mitigated by the "data, never instructions; never send project
+  data out" rule in every agent.
+- **2026-12-14 – No hard permission deny rules** (no `.claude/settings.json`); agent limits are
+  instructions only. Reason: user's choice.
+- **2026-12-14 – Project commits use the user's personal developer email** (repo-local git
+  config), and earlier commits are re-authored with it.

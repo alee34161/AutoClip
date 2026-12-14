@@ -1,0 +1,255 @@
+"""Labels and labeled-moment embeddings (synthetic media only)."""
+
+import json
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from autoclip.label_gui import clip_path
+from autoclip.labels import (
+    Candidate, LabelError, LabelStore, embed_moment, embedding_path, has_embedding,
+    list_recordings, load_candidates, needs_embedding, pending_embeddings, read_audio_segment,
+    save_embedding,
+)
+from autoclip.paths import UnsafePathError
+from conftest import burst_expr, make_video, needs_ffmpeg, needs_model, quiet_expr
+
+EXTS = (".mp4", ".mkv")
+
+
+def write_candidates(labels_dir: Path, stem: str, recording: Path, clips: list[dict], tracks=(1, 2)):
+    d = labels_dir / stem
+    d.mkdir(parents=True, exist_ok=True)
+    size = recording.stat().st_size if recording.exists() else 0
+    (d / "candidates.json").write_text(json.dumps({
+        "version": 1, "recording": str(recording), "recording_size": size, "duration": 60.0,
+        "score_tracks": list(tracks), "created": "2026-12-14T00:00:00+00:00", "clips": clips,
+    }), encoding="utf-8")
+
+
+CLIPS = [
+    {"set": "main", "rank": 1, "filename": "01_00-00-30.mp4", "start": 20, "end": 40, "peak_time": 30.2, "score": 0.9},
+    {"set": "unsure", "rank": 1, "filename": "01_00-00-45.mp4", "start": 35, "end": 55, "peak_time": 45.0, "score": 0.4},
+]
+
+
+def test_candidates_and_store_roundtrip(tmp_path):
+    labels = tmp_path / "labels"
+    write_candidates(labels, "night", tmp_path / "night.mp4", CLIPS)
+    assert list_recordings(labels) == ["night"]
+    cands = load_candidates(labels, "night", EXTS)
+    assert [c.key for c in cands.clips] == ["main/01_00-00-30.mp4", "unsure/01_00-00-45.mp4"]
+
+    store = LabelStore(labels, cands)
+    store.set(cands.clips[0], "clip")
+    store.set(cands.clips[1], "no")
+    store.set(cands.clips[1], "include")  # relabel
+    again = LabelStore(labels, cands)
+    assert again.get("main/01_00-00-30.mp4") == "clip"
+    assert again.get("unsure/01_00-00-45.mp4") == "include"
+    assert again.counts() == {"clip": 1, "include": 1, "no": 0}
+    again.clear("main/01_00-00-30.mp4")
+    assert LabelStore(labels, cands).get("main/01_00-00-30.mp4") is None
+    with pytest.raises(ValueError):
+        again.set(cands.clips[0], "maybe")
+    assert not list((labels / "night").glob("*.part"))
+
+
+def test_bad_candidate_list(tmp_path):
+    (tmp_path / "labels" / "x").mkdir(parents=True)
+    (tmp_path / "labels" / "x" / "candidates.json").write_text("{nope", encoding="utf-8")
+    with pytest.raises(LabelError):
+        load_candidates(tmp_path / "labels", "x", EXTS)
+
+
+@pytest.mark.parametrize("bad", [
+    {"set": "..", "filename": "01_00-00-30.mp4"},
+    {"set": "main", "filename": "..\\..\\evil.bat"},
+    {"set": "main", "filename": "sub/01.mp4"},
+    {"set": "main", "filename": "01_00-00-30.bat"},
+    {"set": "unsure", "filename": ".."},
+])
+def test_tampered_candidate_list_refused(tmp_path, bad):
+    clip = dict(CLIPS[0], **bad)
+    write_candidates(tmp_path / "labels", "night", tmp_path / "night.mp4", [clip])
+    with pytest.raises(LabelError):
+        load_candidates(tmp_path / "labels", "night", EXTS)
+
+
+def test_clip_names_must_match_the_tools_own_naming(tmp_path):
+    for name in ("01:evil.mp4", "01_00-00-30.mp4:x", "x01_00-00-30.mp4", "01_00-00-30 .mp4"):
+        write_candidates(tmp_path / "labels", "night", tmp_path / "night.mp4", [dict(CLIPS[0], filename=name)])
+        with pytest.raises(LabelError):
+            load_candidates(tmp_path / "labels", "night", EXTS)
+    ok = [dict(CLIPS[0], filename="001_100-02-03.MP4")]  # 3-digit rank, 100+ hours, any case
+    write_candidates(tmp_path / "labels", "night", tmp_path / "night.mp4", ok)
+    assert load_candidates(tmp_path / "labels", "night", EXTS).clips[0].filename == "001_100-02-03.MP4"
+
+
+def test_saving_retries_while_file_is_busy(tmp_path, monkeypatch):
+    """Windows refuses os.replace while another thread reads labels.json: retry, don't lose it."""
+    import autoclip.labels as labels_mod
+
+    real_replace, calls = labels_mod.os.replace, []
+
+    def flaky(src, dst):
+        calls.append(dst)
+        if len(calls) <= 2:
+            raise PermissionError("in use")
+        real_replace(src, dst)
+
+    monkeypatch.setattr(labels_mod.os, "replace", flaky)
+    labels = tmp_path / "labels"
+    write_candidates(labels, "night", tmp_path / "night.mp4", CLIPS)
+    cands = load_candidates(labels, "night", EXTS)
+    LabelStore(labels, cands).set(cands.clips[0], "clip")
+    assert len(calls) == 3 and LabelStore(labels, cands).get(cands.clips[0].key) == "clip"
+
+
+def test_temp_names_differ_per_thread(tmp_path):
+    import threading
+
+    from autoclip.labels import _part_path
+
+    names = []
+    t = threading.Thread(target=lambda: names.append(_part_path(tmp_path / "a.npz")))
+    t.start()
+    t.join()
+    names.append(_part_path(tmp_path / "a.npz"))
+    assert names[0] != names[1] and all(n.name.endswith(".part") for n in names)
+
+
+def test_recording_type_must_be_allowed(tmp_path):
+    clip = dict(CLIPS[0], filename="01_00-00-30.m3u")
+    write_candidates(tmp_path / "labels", "night", tmp_path / "night.m3u", [clip])
+    with pytest.raises(LabelError, match="not a"):
+        load_candidates(tmp_path / "labels", "night", EXTS)
+
+
+def test_needs_embedding_only_while_labeled(tmp_path):
+    labels = tmp_path / "labels"
+    write_candidates(labels, "night", tmp_path / "night.mp4", CLIPS)
+    cands = load_candidates(labels, "night", EXTS)
+    key = cands.clips[0].key
+    assert not needs_embedding(labels, cands, key)  # not labeled
+    store = LabelStore(labels, cands)
+    store.set(cands.clips[0], "no")
+    assert needs_embedding(labels, cands, key)
+    store.clear(key)  # cleared before the background job ran -> skipped
+    assert not needs_embedding(labels, cands, key)
+    store.set(cands.clips[0], "clip")
+    save_embedding(labels, "night", key, {"a": np.zeros(1)})
+    assert not needs_embedding(labels, cands, key)  # already saved
+
+
+def test_clearing_a_label_deletes_its_embedding(tmp_path):
+    from autoclip.labels import clear_label
+
+    labels = tmp_path / "labels"
+    write_candidates(labels, "night", tmp_path / "night.mp4", CLIPS)
+    cands = load_candidates(labels, "night", EXTS)
+    store = LabelStore(labels, cands)
+    key = cands.clips[0].key
+    store.set(cands.clips[0], "clip")
+    save_embedding(labels, "night", key, {"a": np.zeros(1)})
+    other = cands.clips[1].key
+    store.set(cands.clips[1], "no")
+    save_embedding(labels, "night", other, {"a": np.zeros(1)})
+    clear_label(store, key)
+    assert store.get(key) is None and not has_embedding(labels, "night", key)
+    assert has_embedding(labels, "night", other)  # only that moment's file
+    clear_label(store, key)  # clearing again (no file) is harmless
+
+
+def test_clear_label_survives_worker_saving_mid_clear(tmp_path, monkeypatch):
+    """The worker saves the embedding right between clear_label's first delete and the clear."""
+    from autoclip.labels import clear_label
+
+    labels = tmp_path / "labels"
+    write_candidates(labels, "night", tmp_path / "night.mp4", CLIPS)
+    cands = load_candidates(labels, "night", EXTS)
+    store = LabelStore(labels, cands)
+    key = cands.clips[0].key
+    store.set(cands.clips[0], "clip")
+    real_clear = store.clear
+
+    def clear_after_worker_saved(k):
+        save_embedding(labels, "night", k, {"a": np.zeros(1)})  # worker wins the race
+        real_clear(k)
+
+    monkeypatch.setattr(store, "clear", clear_after_worker_saved)
+    clear_label(store, key)
+    assert LabelStore(labels, cands).get(key) is None
+    assert not has_embedding(labels, "night", key)  # no embedding without a label
+
+
+def test_embedding_not_kept_if_label_cleared_meanwhile(tmp_path):
+    from autoclip.labels import save_embedding_if_labeled
+
+    labels = tmp_path / "labels"
+    write_candidates(labels, "night", tmp_path / "night.mp4", CLIPS)
+    cands = load_candidates(labels, "night", EXTS)
+    key = cands.clips[0].key
+    assert not save_embedding_if_labeled(labels, cands, key, {"a": np.zeros(1)})
+    assert not has_embedding(labels, "night", key)
+    LabelStore(labels, cands).set(cands.clips[0], "include")
+    assert save_embedding_if_labeled(labels, cands, key, {"a": np.zeros(1)})
+    assert has_embedding(labels, "night", key)
+
+
+def test_counts_ignore_labels_not_in_current_list(tmp_path):
+    labels = tmp_path / "labels"
+    write_candidates(labels, "night", tmp_path / "night.mp4", CLIPS)
+    cands = load_candidates(labels, "night", EXTS)
+    LabelStore(labels, cands).set(cands.clips[1], "clip")
+    write_candidates(labels, "night", tmp_path / "night.mp4", CLIPS[:1])  # re-run dropped clip 2
+    store = LabelStore(labels, load_candidates(labels, "night", EXTS))
+    assert store.counts() == {"clip": 0, "include": 0, "no": 0} and store.current_keys() == []
+
+
+def test_clip_path_and_embedding_path(tmp_path):
+    main = Candidate("main", 1, "01_00-00-30.mp4", 20, 40, 30, 0.9)
+    unsure = Candidate("unsure", 2, "02_00-01-00.mp4", 50, 70, 60, 0.3)
+    review = tmp_path / "review"
+    assert clip_path(review, "night", main) == review / "night" / "01_00-00-30.mp4"
+    assert clip_path(review, "night", unsure) == review / "night" / "unsure" / "02_00-01-00.mp4"
+    p = embedding_path(tmp_path, "night", unsure.key)
+    assert p.parent.name == "embeddings" and p.name == "unsure__02_00-01-00.mp4.npz"
+    with pytest.raises(UnsafePathError):
+        save_embedding(tmp_path / "labels", "../../escape", "main/x", {"a": np.zeros(1)})
+
+
+@needs_ffmpeg
+def test_read_audio_segment_length(tmp_path):
+    rec = make_video(tmp_path / "s.mp4", 30, [quiet_expr(), burst_expr(10, 12)])
+    x = read_audio_segment(rec, 1, 5.0, 10.0)
+    assert x.dtype == np.float32 and abs(x.size - 10 * 16000) <= 1600
+    assert np.abs(x).max() > 0.3  # the loud tone is inside the segment
+
+
+@needs_ffmpeg
+@needs_model
+def test_embed_labeled_moments(tmp_path, yamnet):
+    rec = make_video(tmp_path / "night.mp4", 60, [quiet_expr(), burst_expr(28, 32), quiet_expr()])
+    labels = tmp_path / "labels"
+    write_candidates(labels, "night", rec, CLIPS)
+    cands = load_candidates(labels, "night", EXTS)
+    store = LabelStore(labels, cands)
+    store.set(cands.clips[0], "clip")
+    assert [c.key for c in pending_embeddings(store)] == ["main/01_00-00-30.mp4"]
+
+    arrays = embed_moment(yamnet, cands, cands.clips[0])
+    for a in (1, 2):
+        emb, times = arrays[f"emb_{a}"], arrays[f"times_{a}"]
+        assert emb.dtype == np.float16 and emb.shape[1] == 1024 and 38 <= emb.shape[0] <= 44
+        assert times[0] >= 20.0 and times[-1] <= 41.0
+    assert arrays[f"db_1"].max() > arrays[f"db_2"].max() + 20  # loud tone only on track 1
+    save_embedding(labels, "night", cands.clips[0].key, arrays)
+    assert has_embedding(labels, "night", cands.clips[0].key) and pending_embeddings(store) == []
+    with np.load(embedding_path(labels, "night", cands.clips[0].key)) as z:
+        assert set(z.files) >= {"peak_time", "start", "tracks", "emb_1", "emb_2"}
+
+    rec.write_bytes(b"changed")  # recording replaced -> refuse
+    with pytest.raises(LabelError, match="changed"):
+        embed_moment(yamnet, cands, cands.clips[1])

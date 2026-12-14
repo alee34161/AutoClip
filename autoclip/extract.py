@@ -16,6 +16,9 @@ SAMPLE_RATE = 16000
 WAV_BYTES_PER_SECOND = SAMPLE_RATE * 2  # mono, 16-bit PCM
 # Don't flash a console window per ffmpeg call when started from the GUI (Windows only).
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+# Input option for every ffmpeg/ffprobe call: only ever read local files, even if a file's
+# contents (e.g. a playlist renamed .mp4) point at other files or URLs.
+LOCAL_FILES_ONLY = ("-protocol_whitelist", "file")
 
 
 class MediaError(RuntimeError):
@@ -58,7 +61,7 @@ def probe(path: Path) -> MediaInfo:
     """Read container/stream metadata with ffprobe (no audio is decoded)."""
     result = _run([
         "ffprobe", "-v", "error", "-print_format", "json",
-        "-show_format", "-show_streams", str(path),
+        "-show_format", "-show_streams", *LOCAL_FILES_ONLY, str(path),
     ])
     try:
         data = json.loads(result.stdout)
@@ -129,7 +132,7 @@ def extract_track(src: Path, audio_index: int, dst: Path, work_dir: Path) -> Pat
     dst.parent.mkdir(parents=True, exist_ok=True)
     _run([
         "ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-n",
-        "-i", str(src),
+        *LOCAL_FILES_ONLY, "-i", str(src),
         "-map", f"0:a:{audio_index}", "-vn", "-sn", "-dn",
         "-ac", "1", "-ar", str(SAMPLE_RATE), "-c:a", "pcm_s16le",
         str(dst),

@@ -1,7 +1,8 @@
 """Per-frame YAMNet class probabilities + loudness for one extracted WAV, and the score CSV.
 
 Only the probabilities of the classes listed in config `class_weights`, the top-1 class
-label, and loudness are kept. Embeddings are discarded immediately and never saved.
+label, and loudness are kept. Scoring discards embeddings immediately; embeddings are saved
+only for moments the user labels (step-8 classifier), by `autoclip/labels.py`.
 """
 
 from __future__ import annotations
@@ -87,6 +88,13 @@ class Yamnet:
 
         scores, _embeddings, _spec = self.model(tf.constant(waveform, dtype=tf.float32))
         return scores.numpy()
+
+    def frame_embeddings(self, waveform: np.ndarray) -> np.ndarray:
+        """(N, 1024) embeddings, used only for labeled moments (step-8 classifier)."""
+        import tensorflow as tf
+
+        _scores, embeddings, _spec = self.model(tf.constant(waveform, dtype=tf.float32))
+        return embeddings.numpy()
 
 
 def load_yamnet(cache_dir: Path = TFHUB_CACHE_DIR) -> Yamnet:
