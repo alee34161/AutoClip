@@ -2,8 +2,9 @@
 
 - candidates.json   clip list written by a real run (timestamps, scores, file names)
 - labels.json       the user's Clip / Include / No verdicts, keyed by "<set>/<filename>"
-- embeddings/*.npz  YAMNet embeddings for labeled moments only (+-EMB_HALF_WINDOW around
-                    the clip's peak, per scored track), computed from the recording itself
+- embeddings/*.npz  for labeled moments only (+-EMB_HALF_WINDOW around the clip's peak):
+                    YAMNet embeddings, loudness and relative pitch per scored track, plus the
+                    full-mix loudness; computed from the recording itself
 
 Labels describe moments, never who spoke.
 """
@@ -23,8 +24,9 @@ from pathlib import Path
 
 import numpy as np
 
-from autoclip.extract import LOCAL_FILES_ONLY, NO_WINDOW, SAMPLE_RATE
+from autoclip.extract import LOCAL_FILES_ONLY, NO_WINDOW, SAMPLE_RATE, probe
 from autoclip.paths import require_within, safe_unlink
+from autoclip.pitch import frame_summary, yin_f0
 from autoclip.score import HOP_SAMPLES, MIN_SAMPLES, Yamnet, frame_count_ok, frame_db
 
 log = logging.getLogger(__name__)
@@ -34,6 +36,10 @@ LABELS_JSON = "labels.json"
 EMB_DIR = "embeddings"
 LABELS = ("clip", "include", "no")
 EMB_HALF_WINDOW = 10.0  # seconds stored each side of the peak
+# Saved-data format: 1 = embeddings + loudness; 2 = + relative pitch per scored track and
+# full-mix loudness. Older files are recomputed from the recording when their recording is
+# opened in the Label window (while it still exists).
+EMB_VERSION = 2
 
 
 class LabelError(RuntimeError):
@@ -217,7 +223,25 @@ def embedding_path(labels_dir: Path, stem: str, key: str) -> Path:
 
 
 def has_embedding(labels_dir: Path, stem: str, key: str) -> bool:
+    """A saved embedding file exists (any format version)."""
     return embedding_path(labels_dir, stem, key).is_file()
+
+
+def embedding_version(labels_dir: Path, stem: str, key: str) -> int:
+    """Format version of a saved embedding file (1 = before versioning), 0 if none/unreadable."""
+    path = embedding_path(labels_dir, stem, key)
+    if not path.is_file():
+        return 0
+    try:
+        with np.load(path, allow_pickle=False) as z:
+            return int(z["version"]) if "version" in z.files else 1
+    except Exception:  # unreadable/corrupt/old file: treat as outdated, so it's recomputed
+        return 0
+
+
+def has_current_embedding(labels_dir: Path, stem: str, key: str) -> bool:
+    """A saved embedding exists in the current format (older ones get recomputed)."""
+    return embedding_version(labels_dir, stem, key) >= EMB_VERSION
 
 
 def read_audio_segment(src: Path, audio_index: int, start: float, duration: float) -> np.ndarray:
@@ -240,9 +264,16 @@ def read_audio_segment(src: Path, audio_index: int, start: float, duration: floa
     return np.frombuffer(out.stdout, dtype="<i2").astype(np.float32) / 32768.0
 
 
-def embed_moment(yamnet: Yamnet, cands: CandidateList, cand: Candidate,
+def embed_moment(yamnet: Yamnet, cands: CandidateList, cand: Candidate, mix_track: int,
                  half_window: float = EMB_HALF_WINDOW) -> dict[str, np.ndarray]:
-    """YAMNet embeddings (+ loudness) for +-half_window around the clip's peak, per scored track."""
+    """Saved data for one labeled moment, +-half_window around the clip's peak (format v2):
+
+    per scored track a:  emb_a (YAMNet embeddings, float16), db_a (loudness), times_a,
+                         pitch_a / pitch_range_a (semitones relative to the track's own median
+                         in this window, never absolute), voiced_a (fraction voiced)
+    full-mix track:      db_mix (loudness per frame, for the game-loudness tie-breaker), when
+                         `mix_track` exists in the recording and isn't a scored track
+    """
     src = cands.recording
     if not src.is_file():
         raise LabelError(f"recording not found: {src}")
@@ -253,10 +284,12 @@ def embed_moment(yamnet: Yamnet, cands: CandidateList, cand: Candidate,
     if end - start < 1.0:
         raise LabelError(f"moment at {cand.peak_time:.1f} s is too close to the recording's end")
     arrays: dict[str, np.ndarray] = {
+        "version": np.int16(EMB_VERSION),
         "peak_time": np.float64(cand.peak_time),
         "start": np.float64(start),
         "tracks": np.array(cands.score_tracks, dtype=np.int16),
     }
+    n = 0
     for a in cands.score_tracks:
         x = read_audio_segment(src, a, start, end - start)
         if x.size == 0:
@@ -268,6 +301,18 @@ def embed_moment(yamnet: Yamnet, cands: CandidateList, cand: Candidate,
         arrays[f"emb_{a}"] = emb.astype(np.float16)
         arrays[f"db_{a}"] = frame_db(x, n).astype(np.float32)
         arrays[f"times_{a}"] = start + (np.arange(n) * HOP_SAMPLES + MIN_SAMPLES / 2) / SAMPLE_RATE
+        summary = frame_summary(yin_f0(x), n, HOP_SAMPLES, MIN_SAMPLES)
+        for name, values in summary.items():
+            arrays[f"{name}_{a}"] = values
+
+    use_mix = mix_track >= 0 and mix_track not in cands.score_tracks \
+        and mix_track < len(probe(src).audio_streams)
+    arrays["mix_track"] = np.int16(mix_track if use_mix else -1)
+    if use_mix:
+        x = read_audio_segment(src, mix_track, start, end - start)
+        if x.size == 0:
+            raise LabelError(f"no audio decoded for the full-mix track {mix_track} at {start:.1f} s")
+        arrays["db_mix"] = frame_db(x, n).astype(np.float32)
     return arrays
 
 
@@ -317,14 +362,15 @@ def save_embedding_if_labeled(labels_dir: Path, cands: CandidateList, key: str,
 
 
 def needs_embedding(labels_dir: Path, cands: CandidateList, key: str) -> bool:
-    """True if the moment is labeled right now (re-read from disk) and has no embedding yet.
-    Moments un-labeled after being queued are skipped: embeddings are kept only for labels."""
+    """True if the moment is labeled right now (re-read from disk) and has no saved data in the
+    current format (missing or older: older files are recomputed and replaced). Moments
+    un-labeled after being queued are skipped: embeddings are kept only for labels."""
     still_labeled = LabelStore(labels_dir, cands).get(key) is not None
-    return still_labeled and not has_embedding(labels_dir, cands.stem, key)
+    return still_labeled and not has_current_embedding(labels_dir, cands.stem, key)
 
 
 def pending_embeddings(store: LabelStore) -> list[Candidate]:
-    """Labeled moments of this recording that have no embedding yet."""
+    """Labeled moments of this recording whose saved data is missing or in an older format."""
     by_key = store.cands.by_key()
     return [by_key[k] for k in store.labels
-            if k in by_key and not has_embedding(store.labels_dir, store.cands.stem, k)]
+            if k in by_key and not has_current_embedding(store.labels_dir, store.cands.stem, k)]

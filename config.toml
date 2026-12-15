@@ -114,6 +114,16 @@ loudness_high_percentile = 99.0
 "Explosion" = 0.0
 "Gunshot, gunfire" = 0.0
 "Music" = 0.0
+# Logged for analysis only (weight 0 = no effect on scoring): the classifier's training report
+# checks whether they help. Give one a weight only after that report shows it's useful.
+"Speech" = 0.0
+"Conversation" = 0.0
+"Whoop" = 0.0
+"Gasp" = 0.0
+"Snicker" = 0.0
+"Groan" = 0.0
+"Bellow" = 0.0
+"Hubbub, speech noise, speech babble" = 0.0
 
 # ---------------------------------------------------------------------------
 # Audio tracks
@@ -131,6 +141,12 @@ loudness_high_percentile = 99.0
 # Confirmed by ear on the user's OBS test recording (2026-12-10):
 # audio # 0 = full mix (game + Discord + mic), 1 = Discord only, 2 = mic only.
 score_tracks = [1, 2]
+
+# Audio stream holding the full mix (game + voices). NEVER used to trigger clips. Its loudness
+# is saved with each labeled moment so the classifier can estimate game loudness (mix minus
+# the voice tracks) as a tiny tie-breaker. -1 = no full-mix track (turns this off). Ignored for
+# recordings that don't have this stream or where it is one of score_tracks.
+mix_track = 0
 
 # ---------------------------------------------------------------------------
 # Resources

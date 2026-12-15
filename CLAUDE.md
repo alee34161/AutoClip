@@ -30,23 +30,36 @@ Pipeline: `extract` (ffmpeg → 16 kHz mono WAV per audio track) → `score` (YA
 Recordings contain the voices of friends who are not using this tool. Treat all audio,
 video, and anything derived from them as private data.
 
+**The line is "nothing leaves this PC", not "nothing is analyzed".** The tool's own offline
+processing and the user's own trained models may analyze recordings as the user approves.
+What must never happen is data reaching anything outside this PC, and Claude (an online
+service) counts as outside.
+
 - **Everything stays local.** No uploads, cloud APIs, telemetry, analytics, crash reporters,
   or "share" features. Do not add any network call. The only network access allowed is the
-  one-time YAMNet download into `models/tfhub/` (see §3).
-- **No speech recognition or transcription.** Do not add Whisper, speech-to-text, keyword
-  spotting, or anything else that extracts *what* people said. Detection works only on
-  non-semantic sound classes (laughter, shout, cheer…) and loudness.
-- **No speaker identification.** Do not add voiceprints, speaker diarization, or per-person
-  labeling. Clips are about moments, not about who spoke.
+  one-time YAMNet download into `models/tfhub/` (see §3). Keep `data/`, the review folder and
+  the recordings out of cloud-synced or cloud-backed-up folders (OneDrive, Google Drive,
+  Dropbox, backup to cloud/network). Sharing a clip is the user's own choice.
+- **Allowed internally (non-semantic):** sound classes, loudness, pitch relative to a track's
+  own level, timing between tracks ("the user's mic track vs the Discord track", from OBS
+  track routing), and models the user trains on their own labels.
+- **Transcription / speech recognition and identifying individual friends' voices:** not part
+  of the tool now. They may only ever be added as fully offline features, each planned and
+  approved by the user separately; their output stays in `data/` and Claude never reads it.
+- Before any transcription or voice-identification feature is ever used, update the README
+  note and tell friends first.
+- Training/classifier reports show aggregate numbers only, never per-frame stored data.
 - **Never commit private data.** `data/`, `models/`, and all media (`*.mp4 *.mkv *.wav *.m4a
   *.flac`) are gitignored. Score CSVs, plots, labeled examples, and saved embeddings are
   derived from friends' voices: they also stay in `data/` and are never committed.
 - **Minimize what's kept.** Intermediate WAVs in `data/work/` are deleted after scoring
   unless `--keep-work` is passed. Keep only scores/timestamps needed for detection and tuning.
 - **Claude (the coding assistant) must not open, play, print, decode, or paste the contents
-  of real recordings, WAVs, clips, or embedding files** into the conversation. Work from
-  CSV scores, ffprobe metadata, file sizes, and error messages. If debugging truly needs
-  audio inspection, ask the user to do it themselves (e.g. in Audacity) and report back.
+  of real recordings, WAVs, clips, embedding files, or any transcript / voice-identity data**
+  into the conversation, and must not run anything that prints them. Claude may read derived
+  numbers and metadata: score CSVs, `candidates.json`, `labels.json`, ffprobe metadata, file
+  sizes, and error messages. If debugging truly needs audio inspection, ask the user to do it
+  themselves (e.g. in Audacity) and report back.
 - Logs contain timestamps, scores, and file paths only, never audio samples or embeddings.
 - Tests use **synthetic audio only** (generated tones/noise/silence), never real recordings.
 - User-facing note (README): tell friends that voice chat is being auto-clipped before sharing clips.
@@ -131,6 +144,7 @@ auto-clipper/
    ├─ cli.py
    ├─ gui.py
    ├─ labels.py          # step 8: candidate lists, labels, labeled-moment embeddings
+   ├─ pitch.py           # step 8: relative pitch (YIN, numpy) for labeled moments
    └─ label_gui.py       # step 8: Label window
 ```
 
@@ -190,6 +204,8 @@ auto-clipper/
     main clips go to `unsure/` for labeling (100 = off)
   - `score_tracks`: audio stream indices to score (voice-only tracks), confirmed via ffprobe
     and by ear; required for recordings with 2+ audio streams
+  - `mix_track`: the full-mix stream; never scored, only its loudness is saved per labeled
+    moment for the classifier's game-loudness tie-breaker (-1 = none)
   - `class_weights`: per-YAMNet-class weights (positive = reaction, negative = game noise)
 - Every config value must be documented with a comment in `config.toml` explaining what
   raising/lowering it does, so the user can tune without reading code.
@@ -218,6 +234,8 @@ the user and never answers design questions itself.
 
 **Small change** (a few lines, no new behavior, config key, file, dependency or data handling,
 and not touching privacy/safety-sensitive code): main session writes it → `reviewer`.
+Small-change reviews run the `reviewer` on `sonnet` (passed per call); large-change reviews
+and re-reviews of fixes use its default (the main model).
 
 **Large change** (anything else, including any change to path handling, subprocesses,
 deletion, network, stored data, git/agent settings, dependencies): optional `planner` (with

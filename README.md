@@ -6,7 +6,8 @@ where the voice chat erupts (laughter, shouting, cheering). Runs entirely on you
 > **Tell your friends.** Recordings contain your friends' voices. Before you share any
 > clip, let the people in it know that voice chat is being auto-clipped, and get their OK.
 > The tool itself never uploads anything, never transcribes speech, and never identifies
-> who is speaking: it only looks at sound types (laughter, shouting...) and loudness.
+> who is speaking: it only looks at sound types (laughter, shouting...), loudness, and voice
+> pitch relative to each track's normal level.
 
 ## Setup (Windows 11, PowerShell)
 
@@ -104,8 +105,12 @@ run, not a dry run, appear). For each clip:
 3. The next clip is selected automatically. Tick **Only unlabeled** to see what's left.
 
 Labels are saved immediately to `data/labels/<recording>/labels.json`. For each labeled
-moment the window also computes YAMNet embeddings (a numeric summary of 20 s of sound around
-the peak) from the **recording itself**, in the background; the status line shows progress.
+moment the window also computes, from the **recording itself** and in the background, a
+numeric summary of 20 s of sound around the peak: YAMNet embeddings, loudness and pitch
+(relative to each track's own level, never absolute) per scored track, plus the loudness of
+the full-mix track (`mix_track` in `config.toml`). The status line shows progress. When the
+saved format is extended, opening a recording in the Label window recomputes its older saved
+data automatically.
 So keep the recording until its labeled moments show as saved. Clips can be renamed or moved
 freely; labeling only needs them to watch. Labels describe moments, never who spoke, and all
 of it stays in `data/` (never committed).
@@ -183,5 +188,7 @@ Tests that need ffmpeg or the cached YAMNet model are skipped if those are missi
 
 - No network access except the one-time YAMNet download.
 - No speech recognition, transcription or speaker identification.
-- `data/`, `models/` and all media files are gitignored. Score CSVs and plots are derived
-  from your friends' voices: keep them local.
+- `data/`, `models/` and all media files are gitignored. Score CSVs, plots, labels and the
+  per-moment data in `data/labels/` are derived from your friends' voices: keep them local.
+- Keep this project's `data/` folder, your review folder and your recordings out of OneDrive,
+  Google Drive, Dropbox or any other cloud-synced/backed-up folder.

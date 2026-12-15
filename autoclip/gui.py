@@ -319,7 +319,7 @@ class App:
             return
         self.label_window = LabelWindow(
             self.root, lambda: Path(clean_path_text(self.review_var.get())).resolve(),
-            self.base_cfg.recording_extensions,
+            self.base_cfg.recording_extensions, self.base_cfg.mix_track,
         )
 
     def open_review(self) -> None:

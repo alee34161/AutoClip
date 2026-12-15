@@ -17,7 +17,7 @@ from typing import Callable
 
 from autoclip.detect import format_timestamp
 from autoclip.labels import (
-    Candidate, CandidateList, LabelError, LabelStore, clear_label, embed_moment, has_embedding,
+    Candidate, CandidateList, LabelError, LabelStore, clear_label, embed_moment, has_current_embedding,
     list_recordings, load_candidates, needs_embedding, pending_embeddings,
     save_embedding_if_labeled,
 )
@@ -40,12 +40,13 @@ def row_text(cand: Candidate) -> str:
 
 class LabelWindow:
     def __init__(self, parent, get_review_dir: Callable[[], Path], extensions: tuple[str, ...],
-                 labels_dir: Path = LABELS_DIR) -> None:
+                 mix_track: int, labels_dir: Path = LABELS_DIR) -> None:
         import tkinter as tk
         from tkinter import ttk
 
         self.tk = tk
         self.extensions = extensions
+        self.mix_track = mix_track  # full-mix stream for game loudness (-1 = none)
         self.labels_dir = labels_dir
         self.get_review_dir = get_review_dir
         self.cands: CandidateList | None = None
@@ -197,7 +198,7 @@ class LabelWindow:
         except Exception as e:  # never lose a label silently
             self.save_failed(e)
             return
-        if not has_embedding(self.labels_dir, self.store.cands.stem, cand.key):
+        if not has_current_embedding(self.labels_dir, self.store.cands.stem, cand.key):
             self.queue_embedding(cand)
         self.after_change(cand)
 
@@ -261,7 +262,7 @@ class LabelWindow:
                 if needs_embedding(self.labels_dir, cands, cand.key):
                     if yamnet is None:
                         yamnet = load_yamnet()
-                    save_embedding_if_labeled(self.labels_dir, cands, cand.key, embed_moment(yamnet, cands, cand))
+                    save_embedding_if_labeled(self.labels_dir, cands, cand.key, embed_moment(yamnet, cands, cand, self.mix_track))
                 self.events.put(("done", job, ""))
             except Exception as e:  # report and keep going with the next moment
                 log.debug("embedding failed", exc_info=True)
@@ -292,7 +293,7 @@ class LabelWindow:
         c = self.store.counts()
         labeled = sum(c.values())
         stem = self.cands.stem
-        embedded = sum(has_embedding(self.labels_dir, stem, k) for k in self.store.current_keys())
+        embedded = sum(has_current_embedding(self.labels_dir, stem, k) for k in self.store.current_keys())
         waiting = sum(1 for s, _ in self.pending if s == stem)
         errs = [m for (s, _), m in self.errors.items() if s == stem]
         text = (f"{labeled}/{len(self.cands.clips)} labeled  (Clip {c['clip']}, Include {c['include']}, "

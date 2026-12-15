@@ -33,6 +33,7 @@ class Config:
     loudness_high_percentile: float
     class_weights: dict[str, float] = field(default_factory=dict)
     score_tracks: tuple[int, ...] = ()  # audio stream positions; () = not confirmed
+    mix_track: int = -1  # full-mix stream for labeled-moment game loudness; -1 = none
     chunk_seconds: float = 300.0
     disk_margin_gb: float = 5.0
 
@@ -55,6 +56,13 @@ def _num(table: dict, key: str, where: str = "") -> float:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise ConfigError(f"config.toml: '{where}{key}' must be a number, got {value!r}")
     return float(value)
+
+
+def _mix_track(tracks: dict) -> int:
+    value = _get(tracks, "mix_track", "tracks.")
+    if isinstance(value, bool) or not isinstance(value, int) or value < -1:
+        raise ConfigError(f"config.toml: 'tracks.mix_track' must be an audio stream number or -1, got {value!r}")
+    return value
 
 
 def _track_list(tracks: dict) -> tuple[int, ...]:
@@ -109,6 +117,7 @@ def parse_config(data: dict) -> Config:
         loudness_high_percentile=_num(data, "loudness_high_percentile"),
         class_weights=weights,
         score_tracks=_track_list(tracks),
+        mix_track=_mix_track(tracks),
         chunk_seconds=_num(resources, "chunk_seconds", "resources."),
         disk_margin_gb=_num(resources, "disk_margin_gb", "resources."),
     )

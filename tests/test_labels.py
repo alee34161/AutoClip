@@ -16,6 +16,7 @@ from autoclip.paths import UnsafePathError
 from conftest import burst_expr, make_video, needs_ffmpeg, needs_model, quiet_expr
 
 EXTS = (".mp4", ".mkv")
+from autoclip.labels import EMB_VERSION  # noqa: E402
 
 
 def write_candidates(labels_dir: Path, stem: str, recording: Path, clips: list[dict], tracks=(1, 2)):
@@ -139,8 +140,31 @@ def test_needs_embedding_only_while_labeled(tmp_path):
     store.clear(key)  # cleared before the background job ran -> skipped
     assert not needs_embedding(labels, cands, key)
     store.set(cands.clips[0], "clip")
-    save_embedding(labels, "night", key, {"a": np.zeros(1)})
-    assert not needs_embedding(labels, cands, key)  # already saved
+    save_embedding(labels, "night", key, {"a": np.zeros(1)})  # old format (no version)
+    assert needs_embedding(labels, cands, key)  # -> recomputed
+    save_embedding(labels, "night", key, {"version": np.int16(EMB_VERSION), "a": np.zeros(1)})
+    assert not needs_embedding(labels, cands, key)  # current format saved
+
+
+def test_outdated_saved_data_is_pending_for_recompute(tmp_path):
+    from autoclip.labels import embedding_version
+
+    labels = tmp_path / "labels"
+    write_candidates(labels, "night", tmp_path / "night.mp4", CLIPS)
+    cands = load_candidates(labels, "night", EXTS)
+    store = LabelStore(labels, cands)
+    for c in cands.clips:
+        store.set(c, "clip")
+    save_embedding(labels, "night", cands.clips[0].key, {"a": np.zeros(1)})  # v1
+    save_embedding(labels, "night", cands.clips[1].key, {"version": np.int16(EMB_VERSION)})
+    assert embedding_version(labels, "night", cands.clips[0].key) == 1
+    assert embedding_version(labels, "night", cands.clips[1].key) == EMB_VERSION
+    assert embedding_version(labels, "night", "main/none.mp4") == 0
+    assert [c.key for c in pending_embeddings(store)] == [cands.clips[0].key]
+    for junk in (b"", b"PK\x03\x04truncated"):  # unreadable -> outdated -> recomputed
+        embedding_path(labels, "night", cands.clips[1].key).write_bytes(junk)
+        assert embedding_version(labels, "night", cands.clips[1].key) == 0
+    assert len(pending_embeddings(store)) == 2
 
 
 def test_clearing_a_label_deletes_its_embedding(tmp_path):
@@ -239,17 +263,33 @@ def test_embed_labeled_moments(tmp_path, yamnet):
     store.set(cands.clips[0], "clip")
     assert [c.key for c in pending_embeddings(store)] == ["main/01_00-00-30.mp4"]
 
-    arrays = embed_moment(yamnet, cands, cands.clips[0])
+    arrays = embed_moment(yamnet, cands, cands.clips[0], mix_track=0)
+    n = arrays["emb_1"].shape[0]
     for a in (1, 2):
         emb, times = arrays[f"emb_{a}"], arrays[f"times_{a}"]
         assert emb.dtype == np.float16 and emb.shape[1] == 1024 and 38 <= emb.shape[0] <= 44
         assert times[0] >= 20.0 and times[-1] <= 41.0
+        for name in ("pitch", "pitch_range", "voiced"):
+            assert arrays[f"{name}_{a}"].shape == (n,)
     assert arrays[f"db_1"].max() > arrays[f"db_2"].max() + 20  # loud tone only on track 1
+    # the 440 Hz tone (28-32 s) is voiced on track 1 (it is also the window's median pitch there)
+    tone = (arrays["times_1"] > 28.5) & (arrays["times_1"] < 31.5)
+    assert arrays["voiced_1"][tone].mean() > 0.8
+    assert int(arrays["version"]) == EMB_VERSION and int(arrays["mix_track"]) == 0
+    assert arrays["db_mix"].shape == (n,)
     save_embedding(labels, "night", cands.clips[0].key, arrays)
     assert has_embedding(labels, "night", cands.clips[0].key) and pending_embeddings(store) == []
     with np.load(embedding_path(labels, "night", cands.clips[0].key)) as z:
-        assert set(z.files) >= {"peak_time", "start", "tracks", "emb_1", "emb_2"}
+        assert set(z.files) >= {"version", "peak_time", "start", "tracks", "emb_1", "emb_2",
+                                "pitch_1", "voiced_2", "db_mix", "mix_track"}
+
+    no_mix = embed_moment(yamnet, cands, cands.clips[0], mix_track=-1)
+    assert "db_mix" not in no_mix and int(no_mix["mix_track"]) == -1
+    scored = embed_moment(yamnet, cands, cands.clips[0], mix_track=1)  # a scored track: skipped
+    assert "db_mix" not in scored
+    absent = embed_moment(yamnet, cands, cands.clips[0], mix_track=5)  # not in the file: skipped
+    assert "db_mix" not in absent
 
     rec.write_bytes(b"changed")  # recording replaced -> refuse
     with pytest.raises(LabelError, match="changed"):
-        embed_moment(yamnet, cands, cands.clips[1])
+        embed_moment(yamnet, cands, cands.clips[1], mix_track=0)

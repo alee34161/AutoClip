@@ -80,6 +80,20 @@ def test_score_tracks_validation():
             make_config(score_tracks=bad)
 
 
+def test_mix_track_validation():
+    from conftest import base_config_data
+    from autoclip.config import parse_config
+
+    data = base_config_data()
+    assert parse_config(data).mix_track == 0
+    for bad in (-2, "0", 1.5, True):
+        data["tracks"]["mix_track"] = bad
+        with pytest.raises(ConfigError, match="mix_track"):
+            parse_config(data)
+    data["tracks"]["mix_track"] = -1
+    assert parse_config(data).mix_track == -1
+
+
 def test_old_track_keys_give_clear_error():
     from conftest import base_config_data
     from autoclip.config import parse_config

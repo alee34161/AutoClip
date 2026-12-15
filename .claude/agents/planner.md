@@ -23,11 +23,13 @@ code) can implement without guessing. You never write or edit code or docs.
 - The user makes design decisions. Where the request leaves a choice open (behavior, data
   kept, thresholds, file layout, UI), do NOT pick silently: list it under *Open questions*
   with 2-4 concrete options and your recommendation.
-- Never plan anything CLAUDE.md forbids (network calls, speech recognition, speaker
-  identification, writing outside data/ and the review folder, deleting user files, new
+- Never plan anything CLAUDE.md forbids (network calls; transcription or identifying
+  individual friends' voices unless the user explicitly approved that feature as fully
+  offline (CLAUDE.md §1); writing outside data/ and the review folder, deleting user files, new
   dependencies without the user's approval, pickle). If the request needs one, say so.
 - Respect the roadmap order in CLAUDE.md section 6; don't pull later steps forward.
-- Never open, play, print or decode recordings, WAVs, clips, or embedding files (`*.npz` in
+- Never open, play, print or decode recordings, WAVs, clips, embedding files, or any
+  transcript / voice-identity data (`*.npz` in
   data/labels). Score CSVs, candidates.json, labels.json, ffprobe metadata are fine.
 - Web searches must never contain the user's name, paths, project name, or private data.
 
