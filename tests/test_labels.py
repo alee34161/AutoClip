@@ -78,6 +78,29 @@ def test_tampered_candidate_list_refused(tmp_path, bad):
         load_candidates(tmp_path / "labels", "night", EXTS)
 
 
+NON_FINITE = [float("inf"), float("-inf"), float("nan")]
+
+
+@pytest.mark.parametrize("bad", NON_FINITE)
+@pytest.mark.parametrize("field", ["start", "end", "peak_time", "score"])
+def test_non_finite_clip_values_refused(tmp_path, field, bad):
+    """REQ-10 follow-up: inf/-inf/nan (JSON Infinity/NaN) in a clip is refused."""
+    write_candidates(tmp_path / "labels", "night", tmp_path / "night.mp4", [dict(CLIPS[0], **{field: bad})])
+    with pytest.raises(LabelError):
+        load_candidates(tmp_path / "labels", "night", EXTS)
+
+
+@pytest.mark.parametrize("bad", NON_FINITE)
+def test_non_finite_duration_refused(tmp_path, bad):
+    write_candidates(tmp_path / "labels", "night", tmp_path / "night.mp4", CLIPS)
+    path = tmp_path / "labels" / "night" / "candidates.json"
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    raw["duration"] = bad
+    path.write_text(json.dumps(raw), encoding="utf-8")
+    with pytest.raises(LabelError):
+        load_candidates(tmp_path / "labels", "night", EXTS)
+
+
 def test_clip_names_must_match_the_tools_own_naming(tmp_path):
     for name in ("01:evil.mp4", "01_00-00-30.mp4:x", "x01_00-00-30.mp4", "01_00-00-30 .mp4"):
         write_candidates(tmp_path / "labels", "night", tmp_path / "night.mp4", [dict(CLIPS[0], filename=name)])

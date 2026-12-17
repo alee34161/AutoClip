@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 import re
 import subprocess
@@ -84,7 +85,11 @@ def _check_candidates(cl: CandidateList, extensions: tuple[str, ...]) -> None:
     ext = cl.recording.suffix.lower()
     if ext not in extensions:
         raise ValueError(f"recording {cl.recording.name!r} is not a {'/'.join(extensions)} file")
+    if not math.isfinite(cl.duration):
+        raise ValueError("duration is not a finite number")
     for c in cl.clips:
+        if not all(math.isfinite(v) for v in (c.start, c.end, c.peak_time, c.score)):
+            raise ValueError(f"non-finite time or score for clip {c.filename!r}")
         if c.set not in CLIP_SETS:
             raise ValueError(f"unknown clip set {c.set!r}")
         # exactly the tool's own naming, <rank>_<HH-MM-SS><recording ext>: no separators, "..",

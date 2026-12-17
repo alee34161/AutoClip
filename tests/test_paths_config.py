@@ -72,6 +72,16 @@ def test_config_validation_and_overrides():
         cfg.with_overrides(sensitivity=-1.0)
 
 
+@pytest.mark.parametrize("bad", [float("inf"), float("-inf"), float("nan")])
+@pytest.mark.parametrize("key", ["pre_seconds", "post_seconds"])
+def test_non_finite_pre_post_seconds_refused(key, bad):
+    """REQ-10 follow-up: inf/-inf/nan refused in config.toml and via --pre/--post overrides."""
+    with pytest.raises(ConfigError, match="finite"):
+        make_config(**{key: bad})
+    with pytest.raises(ConfigError, match="finite"):
+        make_config().with_overrides(**{key: bad})
+
+
 def test_score_tracks_validation():
     assert make_config(score_tracks=[1, 2]).score_tracks == (1, 2)
     assert make_config(score_tracks=[]).score_tracks == ()

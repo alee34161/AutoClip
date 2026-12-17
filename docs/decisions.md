@@ -209,4 +209,6 @@ decided.
   only (the result is visible in the recut folder).
 - **2026-12-17 – Non-finite (inf/nan) durations are refused for re-cut** (dialog and config
   keys). The same check for the MAIN `pre_seconds`/`post_seconds` and `candidates.json`
-  `peak_time`/`duration` is planned as a separate small change after this one.
+  `peak_time`/`duration` was a separate small change: done 2026-12-17 (config validation refuses non-finite
+  `pre_seconds`/`post_seconds`; candidate lists with non-finite duration or clip
+  start/end/peak_time/score are refused).

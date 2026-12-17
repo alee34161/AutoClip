@@ -155,6 +155,8 @@ def parse_config(data: dict) -> Config:
 
 def validate(cfg: Config) -> None:
     """Range checks. Raises ConfigError with a message the user can act on."""
+    if not (math.isfinite(cfg.pre_seconds) and math.isfinite(cfg.post_seconds)):
+        raise ConfigError("pre_seconds and post_seconds must be finite numbers")
     if cfg.pre_seconds < 0 or cfg.post_seconds < 0:
         raise ConfigError("pre_seconds and post_seconds must be >= 0")
     if cfg.pre_seconds + cfg.post_seconds <= 0:

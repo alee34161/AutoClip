@@ -1,4 +1,4 @@
-<!-- last-documented-commit: 6fae3bf -->
+<!-- last-documented-commit: e03c085 -->
 # Architecture
 
 ## Overview
@@ -23,6 +23,8 @@ See "Repo layout" in `docs/technical-notes.md`. In short: `autoclip/` (code), `t
    merge, padding, ranking) -> `cut` (ffmpeg stream copy) into
    `<review folder>/<recording>/` (+ `unsure/`). A `candidates.json` is written to
    `data/labels/<recording>/`.
+   Config validation refuses non-finite `pre_seconds`/`post_seconds`; loading a candidate list
+   refuses non-finite duration or clip start/end/peak_time/score.
 2. `cli.py` / `gui.py` drive the pipeline; batch runs report per-recording written/skipped/errors.
 3. Label window (`label_gui.py`, `labels.py`): the user labels moments Clip / Include / No;
    labeled moments get saved embeddings (+ pitch, loudness) in `data/labels/`. `classifier.py`,
@@ -43,5 +45,4 @@ See `docs/decisions.md`.
 - Stream copy snaps to keyframes, so clip starts may shift slightly.
 - A stray `.part` file can remain in `recut/` if the app is closed mid-re-cut (safe to delete).
 - Closing the Label window mid-re-cut hides its summary.
-- Classifier results are provisional (few labels); non-finite checks for main pre/post and
-  `candidates.json` times are not done yet.
+- Classifier results are provisional (few labels).

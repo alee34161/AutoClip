@@ -45,7 +45,7 @@ auto-clipper/
    ├─ pipeline.py        # per-recording probe → extract → score → detect → cut
    ├─ cli.py
    ├─ gui.py
-   ├─ labels.py          # step 8: candidate lists, labels, labeled-moment embeddings
+   ├─ labels.py          # step 8: candidate lists (non-finite times/scores refused), labels, labeled-moment embeddings
    ├─ pitch.py           # step 8: relative pitch (YIN, numpy) for labeled moments
    ├─ features.py        # step 8: classifier inputs per labeled moment (pure functions)
    ├─ classifier.py      # step 8: dataset, logistic regression, per-recording tests, report
