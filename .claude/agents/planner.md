@@ -11,7 +11,9 @@ code) can implement without guessing. You never write or edit code or docs.
 
 ## Before planning
 1. Read `CLAUDE.md` (all of it: privacy rules, safety rules, roadmap, config rules, how to
-   work) and `docs/decisions.md` (decisions already made with the user and why).
+   work) and `docs/decisions.md` (decisions already made with the user and why). Also read
+   `docs/requirements.md` and the sections of `docs/technical-notes.md` for the modules the
+   change touches.
 2. Read the code the change touches. Verify library/API behavior from source or official docs
    instead of assuming; say plainly when something is unverified.
 3. Use Bash only for read-only commands (`git log`, `git diff`, `git status`, listing files,
@@ -27,7 +29,7 @@ code) can implement without guessing. You never write or edit code or docs.
   individual friends' voices unless the user explicitly approved that feature as fully
   offline (CLAUDE.md §1); writing outside data/ and the review folder, deleting user files, new
   dependencies without the user's approval, pickle). If the request needs one, say so.
-- Respect the roadmap order in CLAUDE.md section 6; don't pull later steps forward.
+- Respect the roadmap order in CLAUDE.md section 4; don't pull later steps forward.
 - Never open, play, print or decode recordings, WAVs, clips, embedding files, or any
   transcript / voice-identity data (`*.npz` in
   data/labels). Score CSVs, candidates.json, labels.json, ffprobe metadata are fine.
@@ -40,7 +42,10 @@ code) can implement without guessing. You never write or edit code or docs.
    say "Do not start development until these are answered."
 4. **Plan**: ordered steps; per step the files/functions to add or change, config keys (with
    the comment text they need), and the tests (synthetic audio only).
-5. **Out of scope**: what will deliberately NOT be done.
-6. **Risks**: privacy, safety, data size, performance, anything the security reviewer should
+5. **Requirements**: REQ entries to add or change in `docs/requirements.md` (new IDs continue
+   the numbering; changed ones keep their ID), each with acceptance criteria and edge cases.
+   "None" if user-visible behavior doesn't change. The doc-writer records them after approval.
+6. **Out of scope**: what will deliberately NOT be done.
+7. **Risks**: privacy, safety, data size, performance, anything the security reviewer should
    look at.
-7. **Size**: large or small (see CLAUDE.md "Agent workflow").
+8. **Size**: large or small (see CLAUDE.md "Agent workflow").

@@ -18,8 +18,11 @@ actual change yourself: `git status`, `git diff`, and read every new/untracked f
 1. **Scope**: every change traces back to the request/plan. Flag anything extra (features,
    config keys, refactors, renamed things, new files, "while I was here" edits) and anything
    requested but missing.
-2. **Rules**: `CLAUDE.md` sections 1-6 (privacy, safety, environment, layout, facts, how to
-   work). Cite the section for each finding.
+2. **Rules**: `CLAUDE.md` sections 1-4 (privacy, safety, environment, how to work), plus the
+   sections of `docs/technical-notes.md` (layout, YAMNet, tracks, cutting, config keys) for
+   the modules the change touches. Cite the section for each finding.
+   If the task names REQ IDs, check the change against those entries' acceptance criteria
+   in `docs/requirements.md` (read only those entries).
 3. **Decisions**: `docs/decisions.md`. The change must not silently contradict or re-open a
    recorded decision.
 4. **Correctness**: logic errors, edge cases (empty input, single-track recordings, missing

@@ -8,20 +8,14 @@ Pipeline: `extract` (ffmpeg → 16 kHz mono WAV per audio track) → `score` (YA
 → per-frame CSV) → `detect` (thresholds, smoothing, merge, padding) → `cut` (ffmpeg clips) → `cli`
 (command line) / `gui` (tkinter window, launched by `AutoClip.bat`).
 
-### User workflow (the target behavior)
-
-1. User runs the CLI on **one recording or a folder of recordings** (folder = the video files
-   directly inside it, not subfolders).
-2. The tool writes **all plausible candidate clips** into the **review folder** set in
-   `config.toml` (`review_dir`), overridable per run with `--out <dir>`.
-   Each recording gets its own subfolder named after the recording's file name (without extension).
-   Inside it, an `unsure/` subfolder holds weaker candidates (top `unsure_percentile` moments
-   not in the main results) for the user to label for the step-8 classifier.
-3. Clips are named **rank + timestamp**: `03_00-41-12.mp4` = 3rd-highest score, peak moment at
-   00:41:12 in the recording. Rank is zero-padded so files sort correctly.
-4. The user reviews, renames, edits, and **moves clips themselves** in Explorer. The tool has no
-   sort/move/review command and never touches clips after writing them.
-5. The original recording is **never modified or deleted** by the tool, before or after review.
+**Reference files (read the relevant one when needed; they are NOT loaded automatically):**
+- `docs/requirements.md`: target user workflow, CLI shape and output behavior, as REQ-n IDs.
+  Read it when a change touches user-visible behavior.
+- `docs/technical-notes.md`: repo layout, YAMNet/track/cutting facts, and every `config.toml`
+  key. **Read the matching section before changing `extract`, `score`, `detect`, `cut`,
+  `pipeline`, `config.py`/`config.toml`, or the step-8 classifier modules.**
+- `docs/decisions.md`: design decisions made with the user. Reviewers check changes against it.
+- `docs/ARCHITECTURE.md`: how the project works overall (maintained by `doc-writer`).
 
 ---
 
@@ -60,6 +54,9 @@ service) counts as outside.
   numbers and metadata: score CSVs, `candidates.json`, `labels.json`, ffprobe metadata, file
   sizes, and error messages. If debugging truly needs audio inspection, ask the user to do it
   themselves (e.g. in Audacity) and report back.
+- **No project data in web searches.** Any web search or fetch (e.g. by `researcher`) may
+  contain only library names, versions, API questions and public error text. Never file
+  paths, recording names, scores, label data, or anything about the user's friends.
 - Logs contain timestamps, scores, and file paths only, never audio samples or embeddings.
 - Tests use **synthetic audio only** (generated tones/noise/silence), never real recordings.
 - User-facing note (README): tell friends that voice chat is being auto-clipped before sharing clips.
@@ -71,11 +68,15 @@ service) counts as outside.
 - **Write only to two places:** the project's `data/` directory (temp files and scores in
   `data/work/`; candidate lists, labels and labeled-moment embeddings in `data/labels/`; GUI
   state) and the review folder (`review_dir` from config, or `--out`), where only new
-  per-recording subfolders (with their `unsure/` subfolder) and clip files are created.
+  per-recording subfolders (with their `unsure/` and `recut/` subfolders) and clip files are
+  created. `recut/` holds longer re-cuts of Clip-labeled moments (Label window button); an
+  existing file there is skipped, never overwritten.
   Resolve paths and refuse to write anywhere else.
 - **Deletion is limited** to temp files this tool created in `data/work/`, plus one case the user
   approved: when the user clears a label in the Label window, that moment's embedding file in
-  `data/labels/<recording>/embeddings/` is deleted. The tool never deletes,
+  `data/labels/<recording>/embeddings/` is deleted; and (approved 2026-12-17) a re-cut clip is
+  written to a temporary `.part` file in `recut/` that is renamed when complete, or deleted if
+  ffmpeg fails (only that run's own temp file). Otherwise the tool never deletes,
   moves, or renames anything in the review folder or the user's sorted clip folders. Never call
   `rm -rf`-style deletes on user-supplied paths. Never use `shutil.rmtree` outside `data/work/`.
 - **No overwriting.** If a recording's review subfolder already exists and contains files, stop
@@ -106,81 +107,9 @@ service) counts as outside.
 - Set `TFHUB_CACHE_DIR` to `<repo>/models/tfhub` **before** importing `tensorflow_hub`.
   After the first download the tool must work fully offline. Verify by running with the
   network disconnected.
-- `scripts/check_setup.py` is the smoke test; it must keep passing.
+- Tests: `.venv\Scripts\python.exe -m pytest -q`. Smoke test: `scripts/check_setup.py`; it must keep passing.
 
-## 4. Repo layout
-
-```
-auto-clipper/
-├─ CLAUDE.md
-├─ README.md
-├─ .gitignore            # .venv/ models/ data/ and media extensions
-├─ requirements.txt
-├─ config.toml           # thresholds, padding, class weights (read with tomllib)
-├─ models/tfhub/         # YAMNet cache (gitignored)
-├─ data/                 # gitignored
-│  ├─ work/              # temp WAVs, score CSVs, plots
-│  ├─ labels/            # (step 8) per recording: candidates.json, labels, embeddings
-│  ├─ classifier/        # (step 8) training reports (aggregate numbers only)
-│  └─ clips/             # output clips
-├─ AutoClip.bat          # double-click launcher for the GUI (.venv pythonw)
-├─ .claude/agents/       # planner, reviewer, security-reviewer, doc-writer (§7)
-├─ docs/
-│  ├─ decisions.md       # design decisions made with the user, and why
-│  └─ changes/           # one summary per large change
-├─ scripts/
-│  ├─ check_setup.py     # smoke test
-│  ├─ train_classifier.py # step 8 phase 3: train + report (aggregate numbers only)
-│  ├─ probe_tracks.py    # list a recording's audio streams (metadata only)
-│  └─ calibrate.py       # score + plot + top moments for tuning
-├─ tests/                # pytest, synthetic audio only
-└─ autoclip/
-   ├─ __init__.py
-   ├─ config.py          # load/validate config.toml
-   ├─ paths.py           # write/delete path safety, disk-space checks
-   ├─ extract.py
-   ├─ score.py
-   ├─ detect.py
-   ├─ cut.py
-   ├─ pipeline.py        # per-recording probe → extract → score → detect → cut
-   ├─ cli.py
-   ├─ gui.py
-   ├─ labels.py          # step 8: candidate lists, labels, labeled-moment embeddings
-   ├─ pitch.py           # step 8: relative pitch (YIN, numpy) for labeled moments
-   ├─ features.py        # step 8: classifier inputs per labeled moment (pure functions)
-   ├─ classifier.py      # step 8: dataset, logistic regression, per-recording tests, report
-   └─ label_gui.py       # step 8: Label window
-```
-
-## 5. Facts to rely on (and to re-verify, not assume)
-
-- **YAMNet input:** 1-D float32 waveform, mono, 16 kHz, values in [-1.0, 1.0].
-  Let ffmpeg do the resampling/downmix (`-ac 1 -ar 16000`), then normalize.
-- **YAMNet output:** `scores, embeddings, spectrogram = model(waveform)`. Scores are
-  `(N, 521)`, embeddings are `(N, 1024)`. One frame per 0.96 s window, 50% overlap (≈0.48 s hop).
-  Derive frame timestamps from the actual N versus the audio length, and don't hardcode the hop blindly.
-- **Class names** come from the model's own `class_map_path()` CSV (`display_name` column).
-  Look up indices by name; never hardcode indices.
-- Reaction classes (starting point): Laughter, Belly laugh, Giggle, Chuckle/chortle, Shout,
-  Yell, Screaming, Cheering. Game-noise classes to subtract if needed: Explosion,
-  Gunshot/gunfire, Music. Final weights live in `config.toml`.
-- **Recording tracks:** the user records with **OBS** (NVIDIA App/ShadowPlay recorded a
-  silent mic track with the user's headset). OBS layout, confirmed by ear: audio stream 0 =
-  full mix (game + Discord + mic), 1 = Discord only, 2 = mic only. Only voice tracks are
-  scored (`score_tracks`, max over tracks); the full mix is not, so game noise doesn't
-  trigger clips. Clips still keep every track. Single-track recordings are scored alone.
-  **Never assume the order** for a new recorder/layout: check via `ffprobe`
-  (`scripts/probe_tracks.py`) and the user's ears.
-- **Cutting:** fast stream copy only (`ffmpeg -ss <start> -to <end> -i in.mp4 -map 0 -c copy`)
-  so all audio tracks are kept. It snaps to keyframes, so the start may shift slightly; that's
-  accepted. The user trims clips by hand. Do not add re-encoding unless asked.
-- Clip window = peak moment minus `pre_seconds` to peak plus `post_seconds`, clamped to the
-  recording's length. Peaks chained closer than `merge_gap_seconds` become one clip spanning
-  first peak − pre to last peak + post; overlapping windows are merged. A span longer than
-  `max_clip_seconds` is split at its strongest peaks into non-overlapping pre/post clips.
-- Long recordings: process audio in chunks (e.g. a few minutes with overlap) so memory stays bounded.
-
-## 6. How to work in this repo
+## 4. How to work in this repo
 
 - Follow the roadmap one step at a time; don't jump ahead or build later steps early.
   1. setup + smoke test → 2. test recording (OBS) / ffprobe track check → 3. extract →
@@ -196,58 +125,54 @@ auto-clipper/
   then wait for a go-ahead.
 - Code style: Python 3.11+, type hints, `pathlib.Path`, `logging` (not prints) in library code,
   small pure functions in `detect.py` so they're easy to unit-test. No global state.
-- Config values go in `config.toml`, not in code. Required keys (values are set with the user
-  during calibration, not invented):
-  - `review_dir`: default output folder (CLI `--out` overrides)
-  - `pre_seconds`, `post_seconds`: context before/after the peak (CLI overrides allowed)
-  - `sensitivity`: one user-facing knob; higher = more candidate clips. The default leans
-    permissive ("everything plausible"); internally it scales the detection threshold
-  - `merge_gap_seconds`: peaks closer than this become one clip
-  - `max_clip_seconds`: longer spans are split at their strongest peaks (0 = no cap)
-  - `unsure_percentile`: moments above this percentile of the recording's scores that aren't
-    main clips go to `unsure/` for labeling (100 = off)
-  - `score_tracks`: audio stream indices to score (voice-only tracks), confirmed via ffprobe
-    and by ear; required for recordings with 2+ audio streams
-  - `mix_track`: the full-mix stream; never scored, only its loudness is saved per labeled
-    moment for the classifier's game-loudness tie-breaker (-1 = none)
-  - `mic_track`: which scored track is the user's mic (classifier timing inputs; -1 = unknown)
-  - `[classifier]` `clip_weight`, `l2_strength`, `pca_components`: training settings, fixed
-    before looking at results
-  - `class_weights`: per-YAMNet-class weights (positive = reaction, negative = game noise)
-- Every config value must be documented with a comment in `config.toml` explaining what
-  raising/lowering it does, so the user can tune without reading code.
+- Config values go in `config.toml`, not in code; values are set with the user during
+  calibration, not invented. Every config value is documented with a comment in
+  `config.toml` explaining what raising/lowering it does, so the user can tune without
+  reading code. Full key list:
+  `docs/technical-notes.md`.
 - Every new module gets a pytest test using synthetic signals (e.g. a loud burst inside
   silence should produce one detected segment at the right time).
-- CLI shape: `python -m autoclip <file-or-folder> [--out DIR] [--sensitivity X]
-  [--pre S] [--post S] [--dry-run] [--keep-work]`. `--dry-run` prints planned clips
-  (rank, timestamp, score, window) without writing anything.
 
-## 7. Agent workflow
+## 5. Agent workflow
 
-**The main session is the developer.** It talks with the user, writes all code, tests and
-config (minimal diffs, nothing beyond the request or approved plan, synthetic tests, never
-commits without the user's OK), and hands work to four subagents in `.claude/agents/`, which
-the user authorizes it to use as described here. Subagents can't start other subagents or ask
-the user questions, so the main session relays every `NEEDS CLARIFICATION` / open question to
-the user and never answers design questions itself.
+**The main session is the developer.** It talks with the user, writes all code and config
+(minimal diffs, nothing beyond the request or approved plan, never commits without the
+user's OK), and hands work to the subagents in `.claude/agents/`, which the user authorizes it
+to use as described here. Subagents don't start other subagents and can't ask the user
+questions, so the main session relays every `NEEDS CLARIFICATION` / open question to the user
+and never answers design questions itself.
 
 | Who | Role | Edits files? |
 |---|---|---|
-| main session | developer: writes all code/tests/config; talks with the user | yes |
+| main session | developer: writes all code/config; talks with the user | yes |
 | `planner` | plans large changes with the user (optional, when the user wants a plan) | no |
+| `test-writer` | designs tests from `docs/requirements.md`, runs the suite | `tests/` only |
 | `reviewer` | checks scope, CLAUDE.md rules, recorded decisions, correctness, tests | no |
 | `security-reviewer` | code, privacy, git, docs, dependencies, agent/settings safety | no |
-| `doc-writer` | change summaries in `docs/changes/`, decision log `docs/decisions.md` | docs only |
+| `doc-writer` | `docs/requirements.md`, `docs/changes/`, `docs/decisions.md`, `docs/ARCHITECTURE.md` | docs only |
+| `debugger` | root-causes a reported bug; proposes a fix, main session applies it | no |
+| `refactorer` | only when the user explicitly asks; always a large change | yes |
+| `researcher` | external library/API docs (no project data in queries, see §1) | no |
 
 **Small change** (a few lines, no new behavior, config key, file, dependency or data handling,
-and not touching privacy/safety-sensitive code): main session writes it → `reviewer`.
-Small-change reviews run the `reviewer` on `sonnet` (passed per call); large-change reviews
-and re-reviews of fixes use its default (the main model).
+and not touching privacy/safety-sensitive code): main session writes it → runs pytest →
+`reviewer`. Small-change reviews run the `reviewer` on `sonnet` (passed per call); large-change
+reviews and re-reviews of fixes use its default (the main model).
 
 **Large change** (anything else, including any change to path handling, subprocesses,
 deletion, network, stored data, git/agent settings, dependencies): optional `planner` (with
-the user) → user approves the plan → main session writes it → `reviewer` +
-`security-reviewer` → main session fixes findings → re-review until both pass → `doc-writer`.
+the user) → user approves the plan → `doc-writer` adds/updates the REQ entries in
+`docs/requirements.md` if behavior changes → main session writes the code → `test-writer`
+(tests for the affected REQ IDs + full suite) → `reviewer` + `security-reviewer` → main session
+fixes findings → re-review until both pass → `doc-writer` (change summary, decisions,
+ARCHITECTURE.md).
+
+**On-demand agents:** `debugger` when the user reports a bug whose cause isn't obvious;
+`researcher` when external docs are needed (send it the question instead of searching in the
+main session); `refactorer` only on an explicit request, after an approved plan.
+
+**Pass agents pointers, not contents:** files changed, the goal, relevant REQ IDs, error text
+for the debugger. Agents read files and `git diff` themselves.
 
 - **Constant agents:** within a conversation, each role is ONE agent instance. Start it the
   first time it's needed, then resume that same instance (SendMessage) for every later review,

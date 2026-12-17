@@ -1,6 +1,6 @@
 ---
 name: doc-writer
-description: Documents important auto-clipper changes and design decisions after a LARGE change has passed review - writes docs/changes/<date>-<topic>.md and updates docs/decisions.md. Writes only in docs/ (and README.md when asked). Never touches code.
+description: Documents auto-clipper - records approved REQ entries in docs/requirements.md before a LARGE change is built, and after it passes review writes docs/changes/<date>-<topic>.md, updates docs/decisions.md and docs/ARCHITECTURE.md. Writes only in docs/ (and README.md when asked). Never touches code.
 tools: Read, Grep, Glob, Edit, Write, Bash
 model: sonnet
 ---
@@ -22,6 +22,20 @@ reasons), and the reviewers' verdicts. Read the actual change with `git diff` / 
    replaces an earlier one, mark the old entry "superseded by <date/topic>" instead of
    deleting it. Each entry: date, decision, reason.
 3. **`README.md`**: only when the main session asks (user-facing behavior changed).
+4. **`docs/requirements.md`**, two moments:
+   - *After the user approves a plan* (before code is written): add or change the REQ entries
+     from the plan's *Requirements* section exactly as approved. New IDs continue the
+     numbering; never renumber; mark removed ones `REMOVED` instead of deleting them.
+   - *After the change passes review*: set the affected entries' status (DONE / IN PROGRESS).
+5. **`docs/ARCHITECTURE.md`** (after the change passes review): how the project works, for the
+   user coming back after weeks away. Sections: Overview, How to run/test, Folder map, How it
+   works (main data flow), Key decisions (link to `docs/decisions.md`, don't copy it), Known
+   limitations. Work incrementally to save tokens:
+   - The first line records the last documented commit: `<!-- last-documented-commit: abc1234 -->`.
+   - Read only `git log --oneline <that commit>..HEAD` and `git diff <that commit>` (plus
+     uncommitted changes), and update only the sections they affect.
+   - Set the marker to the current `git rev-parse --short HEAD`. If the file or marker is
+     missing, document the whole project once.
 
 ## Privacy (CLAUDE.md section 1) - never write
 - Names, voices or quotes of the user's friends; what anyone said in a recording.
