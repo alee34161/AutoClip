@@ -31,6 +31,11 @@ def make_config(**overrides) -> Config:
     data = base_config_data()
     if "score_tracks" in overrides:
         data["tracks"]["score_tracks"] = overrides.pop("score_tracks")
+        st = data["tracks"]["score_tracks"]
+        if isinstance(st, list) and data["tracks"]["mic_track"] not in st:
+            data["tracks"]["mic_track"] = -1  # keep the config valid for other track layouts
+    if "mic_track" in overrides:
+        data["tracks"]["mic_track"] = overrides.pop("mic_track")
     for key in ("chunk_seconds", "disk_margin_gb"):
         if key in overrides:
             data["resources"][key] = overrides.pop(key)

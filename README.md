@@ -115,6 +115,18 @@ So keep the recording until its labeled moments show as saved. Clips can be rena
 freely; labeling only needs them to watch. Labels describe moments, never who spoke, and all
 of it stays in `data/` (never committed).
 
+## Training the classifier (report only, for now)
+
+```powershell
+python scripts/train_classifier.py
+```
+
+Trains on your labels and tests one recording at a time (trained on the others), comparing
+with today's hand-set rules. It prints a report and saves a copy in `data/classifier/`
+(aggregate numbers only). Nothing changes how clips are chosen until you decide to switch the
+classifier on. Settings are in `[classifier]` in `config.toml`. Labels from several sessions,
+including Unsure clips, make the report more reliable.
+
 ## Command line
 
 ```powershell

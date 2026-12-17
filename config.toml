@@ -148,6 +148,27 @@ score_tracks = [1, 2]
 # recordings that don't have this stream or where it is one of score_tracks.
 mix_track = 0
 
+# Which of score_tracks is YOUR microphone (the other scored track = friends on Discord). Used
+# only by the classifier's timing inputs ("did a friend speak just before / after your
+# reaction"), never to identify anyone. Confirmed by ear: audio # 2 = mic. -1 = unknown
+# (timing inputs are then left out).
+mic_track = 2
+
+# ---------------------------------------------------------------------------
+# Classifier training (roadmap step 8, phase 3): python scripts/train_classifier.py
+# Fixed before looking at results, so the report isn't tuned to these few sessions.
+# ---------------------------------------------------------------------------
+[classifier]
+# How much a "Clip" label counts compared with an "Include" label. Raise to push the model
+# toward clip-worthy moments only; lower toward everything you want included.
+clip_weight = 2.0
+# Regularization strength (L2). Raise for a simpler, more cautious model (less overfitting
+# with few labels); lower to let it fit the labels more closely.
+l2_strength = 1.0
+# The YAMNet sound summaries (6 x 1024 numbers per moment) are compressed to this many numbers
+# before training. Raise as you collect many more labels; lower if the report shows overfitting.
+pca_components = 12
+
 # ---------------------------------------------------------------------------
 # Resources
 # ---------------------------------------------------------------------------

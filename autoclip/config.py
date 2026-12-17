@@ -34,6 +34,10 @@ class Config:
     class_weights: dict[str, float] = field(default_factory=dict)
     score_tracks: tuple[int, ...] = ()  # audio stream positions; () = not confirmed
     mix_track: int = -1  # full-mix stream for labeled-moment game loudness; -1 = none
+    mic_track: int = -1  # which scored track is the user's mic (classifier timing inputs)
+    clip_weight: float = 2.0  # classifier: Clip label weight relative to Include
+    l2_strength: float = 1.0  # classifier: L2 regularization
+    pca_components: int = 12  # classifier: compressed size of the sound summaries
     chunk_seconds: float = 300.0
     disk_margin_gb: float = 5.0
 
@@ -58,6 +62,20 @@ def _num(table: dict, key: str, where: str = "") -> float:
     return float(value)
 
 
+def _int(table: dict, key: str, where: str = "") -> int:
+    value = _get(table, key, where)
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ConfigError(f"config.toml: '{where}{key}' must be a whole number, got {value!r}")
+    return value
+
+
+def _mic_track(tracks: dict) -> int:
+    value = _get(tracks, "mic_track", "tracks.")
+    if isinstance(value, bool) or not isinstance(value, int) or value < -1:
+        raise ConfigError(f"config.toml: 'tracks.mic_track' must be an audio stream number or -1, got {value!r}")
+    return value
+
+
 def _mix_track(tracks: dict) -> int:
     value = _get(tracks, "mix_track", "tracks.")
     if isinstance(value, bool) or not isinstance(value, int) or value < -1:
@@ -66,10 +84,10 @@ def _mix_track(tracks: dict) -> int:
 
 
 def _track_list(tracks: dict) -> tuple[int, ...]:
-    if "system_track" in tracks or "mic_track" in tracks:
+    if "system_track" in tracks:  # old ShadowPlay layout (mic_track now has a new meaning)
         raise ConfigError(
-            "config.toml: [tracks] system_track / mic_track were replaced by "
-            "score_tracks = [..] (list of audio stream numbers to score)"
+            "config.toml: [tracks] system_track was replaced by score_tracks = [..] (list of "
+            "audio stream numbers to score); mic_track now names your mic among them"
         )
     value = _get(tracks, "score_tracks", "tracks.")
     if not isinstance(value, list) or any(isinstance(v, bool) or not isinstance(v, int) or v < 0 for v in value):
@@ -100,6 +118,7 @@ def parse_config(data: dict) -> Config:
 
     tracks = _get(data, "tracks")
     resources = _get(data, "resources")
+    clf = _get(data, "classifier")
     cfg = Config(
         review_dir=Path(str(_get(data, "review_dir"))),
         recording_extensions=exts,
@@ -118,6 +137,10 @@ def parse_config(data: dict) -> Config:
         class_weights=weights,
         score_tracks=_track_list(tracks),
         mix_track=_mix_track(tracks),
+        mic_track=_mic_track(tracks),
+        clip_weight=_num(clf, "clip_weight", "classifier."),
+        l2_strength=_num(clf, "l2_strength", "classifier."),
+        pca_components=_int(clf, "pca_components", "classifier."),
         chunk_seconds=_num(resources, "chunk_seconds", "resources."),
         disk_margin_gb=_num(resources, "disk_margin_gb", "resources."),
     )
@@ -151,6 +174,12 @@ def validate(cfg: Config) -> None:
         raise ConfigError("resources.chunk_seconds must be >= 10")
     if cfg.disk_margin_gb < 0:
         raise ConfigError("resources.disk_margin_gb must be >= 0")
+    if cfg.mic_track >= 0 and cfg.score_tracks and cfg.mic_track not in cfg.score_tracks:
+        raise ConfigError("tracks.mic_track must be one of tracks.score_tracks (or -1)")
+    if cfg.clip_weight <= 0 or cfg.l2_strength <= 0:
+        raise ConfigError("classifier.clip_weight and classifier.l2_strength must be > 0")
+    if cfg.pca_components < 1:
+        raise ConfigError("classifier.pca_components must be >= 1")
 
 
 def load_config(path: Path = DEFAULT_CONFIG_PATH) -> Config:

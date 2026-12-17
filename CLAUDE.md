@@ -121,6 +121,7 @@ auto-clipper/
 ├─ data/                 # gitignored
 │  ├─ work/              # temp WAVs, score CSVs, plots
 │  ├─ labels/            # (step 8) per recording: candidates.json, labels, embeddings
+│  ├─ classifier/        # (step 8) training reports (aggregate numbers only)
 │  └─ clips/             # output clips
 ├─ AutoClip.bat          # double-click launcher for the GUI (.venv pythonw)
 ├─ .claude/agents/       # planner, reviewer, security-reviewer, doc-writer (§7)
@@ -129,6 +130,7 @@ auto-clipper/
 │  └─ changes/           # one summary per large change
 ├─ scripts/
 │  ├─ check_setup.py     # smoke test
+│  ├─ train_classifier.py # step 8 phase 3: train + report (aggregate numbers only)
 │  ├─ probe_tracks.py    # list a recording's audio streams (metadata only)
 │  └─ calibrate.py       # score + plot + top moments for tuning
 ├─ tests/                # pytest, synthetic audio only
@@ -145,6 +147,8 @@ auto-clipper/
    ├─ gui.py
    ├─ labels.py          # step 8: candidate lists, labels, labeled-moment embeddings
    ├─ pitch.py           # step 8: relative pitch (YIN, numpy) for labeled moments
+   ├─ features.py        # step 8: classifier inputs per labeled moment (pure functions)
+   ├─ classifier.py      # step 8: dataset, logistic regression, per-recording tests, report
    └─ label_gui.py       # step 8: Label window
 ```
 
@@ -206,6 +210,9 @@ auto-clipper/
     and by ear; required for recordings with 2+ audio streams
   - `mix_track`: the full-mix stream; never scored, only its loudness is saved per labeled
     moment for the classifier's game-loudness tie-breaker (-1 = none)
+  - `mic_track`: which scored track is the user's mic (classifier timing inputs; -1 = unknown)
+  - `[classifier]` `clip_weight`, `l2_strength`, `pca_components`: training settings, fixed
+    before looking at results
   - `class_weights`: per-YAMNet-class weights (positive = reaction, negative = game noise)
 - Every config value must be documented with a comment in `config.toml` explaining what
   raising/lowering it does, so the user can tune without reading code.
@@ -242,6 +249,10 @@ deletion, network, stored data, git/agent settings, dependencies): optional `pla
 the user) → user approves the plan → main session writes it → `reviewer` +
 `security-reviewer` → main session fixes findings → re-review until both pass → `doc-writer`.
 
+- **Constant agents:** within a conversation, each role is ONE agent instance. Start it the
+  first time it's needed, then resume that same instance (SendMessage) for every later review,
+  re-review or task, instead of starting a new one. Instances don't survive into a new
+  conversation; each conversation starts its own set once.
 - The main session states whether it classifies a change as small or large, and why.
 - Findings the main session disagrees with, and any reviewer/security disagreement, go to the
   user.

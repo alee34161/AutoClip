@@ -138,3 +138,26 @@ decided.
   instructions only. Reason: user's choice.
 - **2026-12-14 – Project commits use the user's personal developer email** (repo-local git
   config), and earlier commits are re-authored with it.
+
+## Classifier phase 3 (2026-12-16)
+- **2026-12-16 – Build training now, results provisional, keep labeling.** Reason: 72 of 96
+  labels come from one session; label more, especially Unsure clips in other sessions.
+- **2026-12-16 – Label weights:** Clip counts 2x Include (`clip_weight = 2.0`); positives and No
+  carry equal total weight.
+- **2026-12-16 – Headline metric = within-recording pairwise rate** (Clip/Include ranked above
+  No in the same recording), also reported for Clip only. Reason: scores are only comparable
+  inside one recording.
+- **2026-12-16 – YAMNet class scores are read from the same run's score file;** saved-data
+  format v3 will store them per moment later.
+- **2026-12-16 – Embeddings compressed to 12 numbers** (PCA fitted per training fold,
+  `pca_components = 12`). Reason: few labels.
+- **2026-12-16 – Script + report only** (`scripts/train_classifier.py`, output in
+  `data/classifier/`, aggregate numbers only); no model saved until phase 4.
+- **2026-12-16 – New config `[tracks] mic_track = 2` and `[classifier] clip_weight / l2_strength
+  / pca_components`, fixed in advance.** Reason: the report should not be tuned to these few
+  sessions.
+- **2026-12-16 – Agents are constant per conversation:** one instance per role, resumed.
+- **2026-12-16 – First provisional result (aggregate):** classifier 0.67 vs hand-set rules 0.65
+  on 96 examples from 4 recordings; class scores carry most signal (0.52 without them); friends'
+  reaction classes are the strongest single inputs; pitch and timing do not help yet. Pitch and
+  timing inputs stay collected; judge again with more labels (see 2026-12-14 phase 3 inputs).

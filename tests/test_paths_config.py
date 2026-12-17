@@ -99,6 +99,6 @@ def test_old_track_keys_give_clear_error():
     from autoclip.config import parse_config
 
     data = base_config_data()
-    data["tracks"] = {"system_track": 0, "mic_track": 1}
+    data["tracks"] = {"system_track": 0, "mic_track": 1, "mix_track": 0}
     with pytest.raises(ConfigError, match="replaced by"):
         parse_config(data)
