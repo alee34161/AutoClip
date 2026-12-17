@@ -1,6 +1,7 @@
 """Path safety: the tool writes only to data/ and the review folder, and deletes only its own
 temp files in data/work/ plus, when the user clears a label, that moment's embedding file in
-data/labels/<recording>/embeddings/ (CLAUDE.md §2)."""
+data/labels/<recording>/embeddings/, plus a re-cut's own temporary .part file in
+<review folder>/<recording>/recut/ when ffmpeg fails (CLAUDE.md §2)."""
 
 from __future__ import annotations
 
@@ -44,7 +45,8 @@ def require_within(path: Path, *roots: Path) -> Path:
 
 def safe_unlink(path: Path, work_dir: Path) -> None:
     """Delete a single file, only if it lies inside `work_dir` (the folder deletion is allowed
-    in: data/work/, or one recording's embeddings folder). Never deletes folders."""
+    in: data/work/, one recording's embeddings folder, or a recording's recut/ folder for a
+    failed re-cut's own .part file). Never deletes folders."""
     resolved = path.resolve()
     if not is_within(resolved, work_dir) or resolved == work_dir.resolve():
         raise UnsafePathError(f"refusing to delete {resolved}: not a file inside {work_dir}")

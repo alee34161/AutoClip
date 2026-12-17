@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import tomllib
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -21,6 +22,8 @@ class Config:
     recording_extensions: tuple[str, ...]
     pre_seconds: float
     post_seconds: float
+    recut_pre_seconds: float  # Label window re-cut dialog defaults
+    recut_post_seconds: float
     merge_gap_seconds: float
     max_clip_seconds: float
     sensitivity: float
@@ -124,6 +127,8 @@ def parse_config(data: dict) -> Config:
         recording_extensions=exts,
         pre_seconds=_num(data, "pre_seconds"),
         post_seconds=_num(data, "post_seconds"),
+        recut_pre_seconds=_num(data, "recut_pre_seconds"),
+        recut_post_seconds=_num(data, "recut_post_seconds"),
         merge_gap_seconds=_num(data, "merge_gap_seconds"),
         max_clip_seconds=_num(data, "max_clip_seconds"),
         sensitivity=_num(data, "sensitivity"),
@@ -154,6 +159,12 @@ def validate(cfg: Config) -> None:
         raise ConfigError("pre_seconds and post_seconds must be >= 0")
     if cfg.pre_seconds + cfg.post_seconds <= 0:
         raise ConfigError("pre_seconds + post_seconds must be > 0 (clips would be empty)")
+    if not (math.isfinite(cfg.recut_pre_seconds) and math.isfinite(cfg.recut_post_seconds)):
+        raise ConfigError("recut_pre_seconds and recut_post_seconds must be finite numbers")
+    if cfg.recut_pre_seconds < 0 or cfg.recut_post_seconds < 0:
+        raise ConfigError("recut_pre_seconds and recut_post_seconds must be >= 0")
+    if cfg.recut_pre_seconds + cfg.recut_post_seconds <= 0:
+        raise ConfigError("recut_pre_seconds + recut_post_seconds must be > 0 (clips would be empty)")
     if cfg.merge_gap_seconds < 0:
         raise ConfigError("merge_gap_seconds must be >= 0")
     if cfg.max_clip_seconds < 0:

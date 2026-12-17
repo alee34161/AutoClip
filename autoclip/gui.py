@@ -177,6 +177,7 @@ class App:
         self.btn_label = ttk.Button(actions, text="Label clips...", command=self.open_labeler)
         self.btn_label.pack(side="left", padx=6)
         self.label_window = None
+        self.recut_lock = threading.Lock()  # one re-cut at a time, even if the Label window is reopened
         self.status = ttk.Label(actions, text="Ready")
         self.status.pack(side="right")
 
@@ -320,6 +321,8 @@ class App:
         self.label_window = LabelWindow(
             self.root, lambda: Path(clean_path_text(self.review_var.get())).resolve(),
             self.base_cfg.recording_extensions, self.base_cfg.mix_track,
+            self.base_cfg.recut_pre_seconds, self.base_cfg.recut_post_seconds,
+            self.base_cfg.disk_margin_gb, self.recut_lock,
         )
 
     def open_review(self) -> None:

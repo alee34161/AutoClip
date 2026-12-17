@@ -27,6 +27,13 @@ pre_seconds = 20.0
 # CLI override: --post S
 post_seconds = 10.0
 
+# Default seconds before / after the peak for "Re-cut Clip labels..." in the Label window, which
+# cuts longer versions of the moments you labeled Clip into <review folder>\<recording>\recut\
+# (the original clips are kept). Shown pre-filled in that dialog; you can change them per run.
+# Raise for more context around each kept moment; lower for tighter clips.
+recut_pre_seconds = 20.0
+recut_post_seconds = 10.0
+
 # Reaction peaks closer together than this many seconds (chained: each within this gap of
 # the previous one) become ONE clip, spanning from the first peak - pre_seconds to the last
 # peak + post_seconds; the strongest peak sets its rank and timestamp. A long hectic stretch

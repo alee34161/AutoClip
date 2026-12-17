@@ -161,3 +161,52 @@ decided.
   on 96 examples from 4 recordings; class scores carry most signal (0.52 without them); friends'
   reaction classes are the strongest single inputs; pitch and timing do not help yet. Pitch and
   timing inputs stay collected; judge again with more labels (see 2026-12-14 phase 3 inputs).
+
+## Re-cut Clip labels (2026-12-17)
+- **2026-12-17 – Add a "Re-cut Clip labels" button to the Label window** (REQ-10). Reason: the
+  user labels with short clips (e.g. 5 s before / 10 s after) to save time, then wants longer
+  versions of the moments labeled Clip.
+- **2026-12-17 – Only moments labeled Clip are re-cut** (not Include or No). Reason not recorded.
+- **2026-12-17 – Pre/post come from a dialog, pre-filled from new config keys
+  `recut_pre_seconds = 20` and `recut_post_seconds = 10`,** editable each time. Defaults equal
+  the main pre/post.
+- **2026-12-17 – Output goes to `<review folder>/<recording>/recut/`, one flat folder with the
+  original file names** (`<rank>_<HH-MM-SS><ext>`), including clips that came from `unsure/`.
+  Rejected: a `recut/unsure/` subfolder. Reason: the user approves labeled clips manually anyway.
+  The original short clips are never touched. `recut/` becomes an additional allowed write
+  location.
+- **2026-12-17 – Window = peak - pre to peak + post, from `candidates.json`, clamped to the
+  recording length** (not based on the original clip's start/end).
+- **2026-12-17 – Scope: only the recording open in the Label window.**
+- **2026-12-17 – Existing file in `recut/` is skipped, never overwritten;** the rest are cut and
+  a summary (written / skipped / errors) is shown. A name clash between main and unsure clips is
+  practically impossible and is covered by this skip.
+- **2026-12-17 – Source is the recording path in `candidates.json`;** refuse with a message if
+  it is missing or its size differs from `recording_size`. Disk-space check before cutting.
+  Stream copy like the main cut (all tracks kept). Runs in the background so the window does
+  not freeze.
+- **2026-12-17 – Re-cut writes to a temp file `<clip stem>.<pid>.<token>.part<ext>` (random 8-hex token per clip) in `recut/`, then
+  renames it to the final name; on ffmpeg failure the run's own temp file is deleted.** Never
+  overwrites: if the final name appears meanwhile it is an error and the temp file is deleted;
+  a pre-existing `.part` file of that name is never touched (error). Chosen over "leave it and
+  flag it". Reason: the user preferred no incomplete clips left in `recut/`; the temp name
+  guarantees only the file this run wrote is deleted. New deletion exception (CLAUDE.md section 2).
+  Implementation: `autoclip/recut.py`. (Pattern updated by the unique-temp-names decision below.)
+- **2026-12-17 – Unique temp names + block overlapping runs** (chosen over unique-names-only and
+  block-only). Reason: security review found a second overlapping run could delete the first
+  run's `.part` file, breaking "only delete your own temp file". Now a random token is in the
+  temp name and only one re-cut runs at a time (lock owned by the main window, so a reopened
+  Label window is covered).
+- **2026-12-17 – Dialog wording "Seconds before peak:" / "Seconds after peak:" kept** (replacing
+  "Pre seconds"/"Post seconds"). Reason: clearer.
+- **2026-12-17 – Dialog pre-fill and messages checked by hand, not unit-tested.** Reason: needs a
+  Tk display.
+- **2026-12-17 – A final file appearing during a cut is reported as an error, not counted as
+  skipped.** Reason: rare; an error signals something unexpected.
+- **2026-12-17 – The lock is released if a re-cut fails to start** (security reviewer's
+  hardening suggestion, accepted).
+- **2026-12-17 – Summary not shown if the Label window is closed mid-re-cut:** accepted, noted
+  only (the result is visible in the recut folder).
+- **2026-12-17 – Non-finite (inf/nan) durations are refused for re-cut** (dialog and config
+  keys). The same check for the MAIN `pre_seconds`/`post_seconds` and `candidates.json`
+  `peak_time`/`duration` is planned as a separate small change after this one.

@@ -2,7 +2,8 @@
 
 Opened from the main window ("Label clips..."). Labels are saved on every change; YAMNet
 embeddings for each labeled moment are computed in the background from the recording.
-Clips are only opened in your player, never modified.
+Clips are only opened in your player, never modified. "Re-cut Clip labels..." cuts longer
+versions of the Clip-labeled moments into the recording's recut/ folder (see recut.py).
 """
 
 from __future__ import annotations
@@ -22,6 +23,7 @@ from autoclip.labels import (
     save_embedding_if_labeled,
 )
 from autoclip.paths import LABELS_DIR, UnsafePathError, require_within
+from autoclip.recut import RECUT_LABEL, RecutError, RecutResult, plan_recut, run_recut
 
 log = logging.getLogger(__name__)
 
@@ -40,7 +42,8 @@ def row_text(cand: Candidate) -> str:
 
 class LabelWindow:
     def __init__(self, parent, get_review_dir: Callable[[], Path], extensions: tuple[str, ...],
-                 mix_track: int, labels_dir: Path = LABELS_DIR) -> None:
+                 mix_track: int, recut_pre: float, recut_post: float, disk_margin_gb: float,
+                 recut_lock: threading.Lock, labels_dir: Path = LABELS_DIR) -> None:
         import tkinter as tk
         from tkinter import ttk
 
@@ -48,6 +51,10 @@ class LabelWindow:
         self.extensions = extensions
         self.mix_track = mix_track  # full-mix stream for game loudness (-1 = none)
         self.labels_dir = labels_dir
+        self.recut_defaults = (recut_pre, recut_post)  # config recut_pre/post_seconds
+        self.disk_margin_gb = disk_margin_gb
+        self.recut_lock = recut_lock  # owned by the main window: one re-cut at a time, even across reopened Label windows
+        self.recut_events: queue.Queue = queue.Queue()
         self.get_review_dir = get_review_dir
         self.cands: CandidateList | None = None
         self.store: LabelStore | None = None
@@ -99,6 +106,8 @@ class LabelWindow:
         for text, label in (("Clip (1)", "clip"), ("Include (2)", "include"), ("No (3)", "no")):
             ttk.Button(btns, text=text, command=lambda lb=label: self.set_label(lb)).pack(side="left", padx=(8, 0))
         ttk.Button(btns, text="Clear (0)", command=self.clear_label).pack(side="left", padx=(8, 0))
+        self.recut_btn = ttk.Button(btns, text="Re-cut Clip labels...", command=self.ask_recut)
+        self.recut_btn.pack(side="right")
 
         self.status = ttk.Label(frm, text="", anchor="w")
         self.status.pack(fill="x", pady=(8, 0))
@@ -234,6 +243,108 @@ class LabelWindow:
             self.select(cand.key)
         self.update_status()
 
+    # -- re-cut Clip labels ----------------------------------------------------
+    def ask_recut(self) -> None:
+        """Dialog for the new pre/post seconds, then re-cut this recording's Clip labels."""
+        from tkinter import messagebox, ttk
+
+        if not self.cands or not self.store:
+            return
+        if self.recut_lock.locked():
+            messagebox.showinfo("auto-clipper", "A re-cut is still running. Try again when it has finished.",
+                                parent=self.win)
+            return
+        n = sum(1 for c in self.cands.clips if self.store.get(c.key) == RECUT_LABEL)
+        if not n:
+            messagebox.showinfo("auto-clipper", "No moments labeled Clip in this recording yet.",
+                                parent=self.win)
+            return
+        dlg = self.tk.Toplevel(self.win)
+        dlg.title("Re-cut Clip labels")
+        dlg.transient(self.win)
+        dlg.resizable(False, False)
+        frm = ttk.Frame(dlg, padding=12)
+        frm.pack(fill="both", expand=True)
+        ttk.Label(frm, justify="left", text=(
+            f"Cut {n} moment(s) labeled Clip again, from the recording, into\n"
+            f"{self.get_review_dir() / self.cands.stem / 'recut'}\n"
+            "Your existing clips are kept; files already in recut are skipped.")).grid(
+            row=0, column=0, columnspan=2, sticky="w", pady=(0, 8))
+        pre_var = self.tk.StringVar(value=f"{self.recut_defaults[0]:g}")
+        post_var = self.tk.StringVar(value=f"{self.recut_defaults[1]:g}")
+        for row, (text, var) in enumerate((("Seconds before peak:", pre_var),
+                                           ("Seconds after peak:", post_var)), start=1):
+            ttk.Label(frm, text=text).grid(row=row, column=0, sticky="w")
+            ttk.Entry(frm, textvariable=var, width=8).grid(row=row, column=1, sticky="w", pady=2)
+
+        def ok() -> None:
+            try:
+                pre, post = float(pre_var.get().strip()), float(post_var.get().strip())
+                plan = plan_recut(self.cands, {c.key: self.store.get(c.key) for c in self.cands.clips},
+                                  pre, post)
+            except ValueError:
+                messagebox.showerror("auto-clipper", "Seconds must be numbers.", parent=dlg)
+                return
+            except RecutError as e:  # negative / zero / non-finite durations
+                messagebox.showerror("auto-clipper", str(e), parent=dlg)
+                return
+            dlg.destroy()
+            self.start_recut(plan)
+
+        bar = ttk.Frame(frm)
+        bar.grid(row=3, column=0, columnspan=2, sticky="e", pady=(10, 0))
+        ttk.Button(bar, text="Re-cut", command=ok).pack(side="left")
+        ttk.Button(bar, text="Cancel", command=dlg.destroy).pack(side="left", padx=(6, 0))
+        dlg.bind("<Return>", lambda _e: ok())
+        dlg.bind("<Escape>", lambda _e: dlg.destroy())
+        dlg.grab_set()
+
+    def start_recut(self, plan: list) -> None:
+        if not self.cands:
+            return
+        from tkinter import messagebox
+
+        if not self.recut_lock.acquire(blocking=False):  # released by the worker when done
+            messagebox.showinfo("auto-clipper", "A re-cut is still running. Try again when it has finished.",
+                                parent=self.win)
+            return
+        cands = self.cands
+
+        def work(review_dir: Path) -> None:
+            try:
+                self.recut_events.put(("done", run_recut(cands, plan, review_dir, self.disk_margin_gb)))
+            except Exception as e:  # recording missing/changed, no disk space, unsafe path
+                log.debug("re-cut failed", exc_info=True)
+                self.recut_events.put(("error", f"{type(e).__name__}: {e}"))
+            finally:
+                self.recut_lock.release()
+
+        try:  # if the worker never starts, release the lock here so Re-cut isn't stuck "running"
+            review_dir = self.get_review_dir()
+            self.recut_btn.state(["disabled"])
+            self.status.config(text=f"Re-cutting {len(plan)} clip(s)...")
+            threading.Thread(target=work, args=(review_dir,), daemon=True).start()
+        except Exception as e:
+            log.debug("re-cut could not start", exc_info=True)
+            self.recut_lock.release()
+            self.recut_finished("error", f"{type(e).__name__}: {e}")
+
+    def recut_finished(self, kind: str, payload: RecutResult | str) -> None:
+        from tkinter import messagebox
+
+        if self.recut_btn.winfo_exists():
+            self.recut_btn.state(["!disabled"])
+        self.update_status()
+        if kind == "error":
+            messagebox.showerror("auto-clipper", f"Nothing was re-cut:\n{payload}", parent=self.win)
+            return
+        r = payload
+        text = (f"Written: {len(r.written)}   Skipped (already in recut): {len(r.skipped)}   "
+                f"Errors: {len(r.errors)}\n\nFolder: {r.out_dir}")
+        if r.errors:
+            text += "\n\n" + "\n".join(r.errors[:10])
+        (messagebox.showwarning if r.errors else messagebox.showinfo)("auto-clipper", text, parent=self.win)
+
     # -- background embeddings -------------------------------------------------
     def queue_embedding(self, cand: Candidate) -> None:
         if not self.cands:
@@ -282,6 +393,11 @@ class LabelWindow:
                 else:  # a later attempt succeeded: drop the old error
                     self.errors.pop(job, None)
                 self.update_status()
+        except queue.Empty:
+            pass
+        try:
+            while True:
+                self.recut_finished(*self.recut_events.get_nowait())
         except queue.Empty:
             pass
         if self.win.winfo_exists():
