@@ -34,7 +34,8 @@ def git_commit() -> str:
 def main() -> int:
     cfg = load_config()
     ds = load_dataset(LABELS_DIR, WORK_DIR, cfg.mic_track, list(cfg.class_weights))
-    report = build_report(ds, cfg.clip_weight, cfg.l2_strength, cfg.pca_components, git_commit())
+    report = build_report(ds, cfg.clip_weight, cfg.l2_strength, cfg.pca_components, git_commit(),
+                          cfg.review_per_hour)
     print(report)
     out_dir = DATA_DIR / "classifier"
     path = require_within(out_dir / f"report-{datetime.now():%Y%m%d-%H%M%S}.txt", out_dir)

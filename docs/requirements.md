@@ -117,3 +117,62 @@ window (`autoclip/label_gui.py`) cuts them.
   `candidates.json` and labels; check the window math (clamping), output names/location,
   Clip-only selection, skip-on-existing, refusal on missing/size-mismatched source, and that
   the originals are unchanged.
+
+## REQ-11: Classifier training report improvements (report-only)
+**Status:** DONE
+**Description:** The training report (`scripts/train_classifier.py`) gets better uncertainty and
+review-budget numbers so the phase-4 go/no-go can be judged. Report-only: no change to what is
+trained, to the clips, or to any output other than the report.
+**Acceptance criteria:**
+- Aggregate numbers only: no recording names, timestamps or per-moment values in the report.
+- Spread (min / median / max) of the headline metrics across test recordings, plus a bootstrap
+  interval by recording (1000 resamples, fixed seed, so reruns match; stated in the report
+  header). The number of test recordings is shown next to every interval.
+- Review-budget recall: for each K in `[classifier] review_per_hour` (default `[5, 10, 20]`),
+  the share of positives (Clip + Include) found in the top K candidates per hour of footage,
+  rules vs classifier. Computed only on fully labeled recordings (every main + Unsure candidate
+  labeled). If there are none, the report prints "needs fully labeled recordings".
+- Main/Unsure breakdown: positives the rules left in Unsure, and how many of those the
+  classifier ranks into the top K.
+- Pooled cross-recording metric: yes>No pooled across recordings, and false positives per hour.
+  "Flagged": the classifier flags a moment when its probability is above 0.5 (decision > 0);
+  the rules flag their main clips. Clip/Include flagged per hour is reported too, so the No rate
+  cannot be read alone.
+- Top K per hour = round(K x recording hours) (Python `round`, halves to even), at least 1, at
+  most all candidates. "Today's order" for the rules = all main clips by rule score, then Unsure
+  by rule score.
+- The report also shows a bootstrap interval for "classifier minus rules" on the same pairs
+  (an interval including 0 = no clear difference).
+- Clip and Include count equally in training (`clip_weight = 1.0`); the Clip-only column stays
+  and is report-only.
+- Edge cases: a recording with only one label kind; zero fully labeled recordings; K larger
+  than the candidate count; missing class scores. None may crash the report.
+- Tests use synthetic arrays/audio only.
+
+## REQ-12: Classifier inputs for quiet sessions (report-only)
+**Status:** DONE
+**Description:** New classifier inputs so the report can show whether quiet recordings (normal
+talking stretched to "fully loud" by relative loudness) can be told apart. Feature-set version
+is bumped; report-only, no change to clip detection or output.
+**Acceptance criteria:**
+- Per track: absolute peak dBFS; peak versus the recording's typical speech level (median of
+  the active frames); and the friends track's active share over the recording.
+- Computed from the same run's `scores.csv` dB column; no change to the saved-embedding format.
+- Digital-silence frames are ignored ("active" = more than 0.5 dB above the -100 dBFS floor).
+  An all-silent track gives missing abs_peak_db / peak_vs_speech (not -100) and does not crash;
+  its active share is 0, not missing.
+- Tests use synthetic arrays/audio only.
+
+## REQ-13: Silent friends track note in the run summary
+**Status:** DONE
+**Description:** When a recording's friends (Discord) track is active less than
+`[tracks] silent_track_active_share` (default 0.01, i.e. 1%) of the time, the run summary
+notes it. "Active" means above digital silence.
+**Acceptance criteria:**
+- The note appears in the run summary only; which clips are cut does not change.
+- Edge cases: an all-silent track is noted; a missing track is handled without crash (no false
+  note, or a clear "track missing" message); a track at exactly the threshold is not "silent".
+- The config key is `[tracks] silent_track_active_share` (default 0.01), documented in
+  `config.toml`. It sits under `[tracks]`, not `[classifier]`: it is a track-layout / run-summary
+  setting.
+- Tests use synthetic audio only.

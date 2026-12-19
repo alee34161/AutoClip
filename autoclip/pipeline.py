@@ -18,6 +18,7 @@ from autoclip.config import Config
 from autoclip.cut import CutError, check_cut_space, cut_clip
 from autoclip.detect import DetectParams, Detection, PlannedClip, detect, rank_clips
 from autoclip.extract import MediaInfo, check_extract_space, extract_track, probe, select_tracks
+from autoclip.features import active_share
 from autoclip.paths import require_within, safe_rmdir_if_empty, safe_unlink
 from autoclip.score import TrackScores, Yamnet, score_wav, write_scores_csv
 
@@ -39,6 +40,7 @@ class RecordingResult:
     planned_unsure: list[PlannedClip] = field(default_factory=list)
     unsure_written: int = 0
     unsure_threshold: float | None = None
+    note: str = ""  # run-summary remark that changes nothing (e.g. silent friends track)
 
 
 def detect_params(cfg: Config) -> DetectParams:
@@ -68,6 +70,19 @@ def run_detection(tracks: list[TrackScores], duration: float, cfg: Config) -> De
         duration,
         detect_params(cfg),
     )
+
+
+def silent_friends_note(tracks: list[TrackScores], mic_track: int, min_share: float) -> str:
+    """Run-summary note when the friends track (the scored track that isn't mic_track) is above
+    digital silence less than min_share of the time. Empty when the layout is unknown."""
+    if mic_track < 0 or len(tracks) != 2 or mic_track not in [t.audio_index for t in tracks]:
+        return ""
+    friends = next(t for t in tracks if t.audio_index != mic_track)
+    share = active_share(friends.db)
+    if not share < min_share:  # NaN (empty track) or at/above the threshold: no note
+        return ""
+    return (f"friends track (audio #{friends.audio_index}) silent {100 * (1 - share):.0f}% of the time"
+            " - likely a solo session")
 
 
 def review_subfolder(review_dir: Path, recording: Path) -> Path:
@@ -148,6 +163,7 @@ def process_recording(
     result = RecordingResult(
         src, "planned" if dry_run else "ok", planned=planned, threshold=det.threshold,
         planned_unsure=planned_unsure, unsure_threshold=det.unsure_threshold,
+        note=silent_friends_note(tracks, cfg.mic_track, cfg.silent_track_active_share),
     )
     if not planned:
         result.message = "no moments above threshold"

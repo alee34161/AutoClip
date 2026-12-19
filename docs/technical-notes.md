@@ -112,4 +112,13 @@ Required keys (values are set with the user during calibration, not invented):
 - `mic_track`: which scored track is the user's mic (classifier timing inputs; -1 = unknown)
 - `[classifier]` `clip_weight`, `l2_strength`, `pca_components`: training settings, fixed
   before looking at results
+- `[tracks]` `silent_track_active_share` (default 0.01): a recording whose friends track is
+  active (above digital silence) less than this share of the time gets a note in the run
+  summary only; clips are unchanged (REQ-13)
+- `[classifier]` `review_per_hour` (default `[5, 10, 20]`): review budgets K (candidates per
+  hour of footage) shown in the training report's review-budget recall; the phase-4 go/no-go
+  uses K = 10 (REQ-11)
+- Classifier feature set v2 adds level inputs per track: absolute peak dBFS, peak vs the
+  recording's typical speech level, and the friends track's active share (REQ-12;
+  report-only, from the same run's scores)
 - `class_weights`: per-YAMNet-class weights (positive = reaction, negative = game noise)

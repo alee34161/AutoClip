@@ -79,6 +79,8 @@ def format_summary(results: list[RecordingResult], dry_run: bool) -> str:
             detail = r.status
         if r.message:
             detail += f" - {r.message}"
+        if r.note:
+            detail += f" (note: {r.note})"
         lines.append(f"  [{r.status.upper():7}] {r.recording.name}: {detail}")
     counts = {s: sum(r.status == s for r in results) for s in ("ok", "planned", "skipped", "error")}
     written = sum(r.clips_written for r in results)

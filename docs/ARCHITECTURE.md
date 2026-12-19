@@ -1,4 +1,4 @@
-<!-- last-documented-commit: e03c085 -->
+<!-- last-documented-commit: 20108ad -->
 # Architecture
 
 ## Overview
@@ -37,6 +37,19 @@ See "Repo layout" in `docs/technical-notes.md`. In short: `autoclip/` (code), `t
    skipped; each clip goes to a `.part` temp file and is renamed when complete. A lock owned by
    the main window allows one re-cut at a time. A summary dialog reports written/skipped/errors.
    `paths.py` enforces write/delete confinement throughout.
+5. Training report (`scripts/train_classifier.py`, `classifier.py`; report-only, aggregate numbers
+   only; REQ-11). Clip and Include count equally (`clip_weight = 1.0`); the Clip-only column is
+   kept. Sections: spread (min/median/max) and a bootstrap interval by recording (1000 resamples,
+   fixed seed) with the number of test recordings; review-budget recall per hour of footage at
+   each K in `review_per_hour` (rules vs classifier, fully labeled recordings only, plus a
+   "classifier minus rules" interval); main/Unsure breakdown; pooled yes>No and flagged moments
+   per hour (a rough guide, since each recording's scores come from a different held-out model).
+6. Level inputs (REQ-12, feature set v2, `features.py`): absolute peak dBFS, peak vs the
+   recording's typical speech level, and the friends track's active share, computed from the
+   same run's score file (no saved-embedding format change). Digital silence is ignored.
+7. Run-summary note (REQ-13, `pipeline.silent_friends_note`): when the friends track (the scored
+   track that is not `mic_track`) is active less than `[tracks] silent_track_active_share` of the
+   time, `RecordingResult.note` is shown in the summary. It changes no clips.
 
 ## Key decisions
 See `docs/decisions.md`.
@@ -45,4 +58,6 @@ See `docs/decisions.md`.
 - Stream copy snaps to keyframes, so clip starts may shift slightly.
 - A stray `.part` file can remain in `recut/` if the app is closed mid-re-cut (safe to delete).
 - Closing the Label window mid-re-cut hides its summary.
-- Classifier results are provisional (few labels).
+- Classifier results are provisional (few labels); the go/no-go bar for phase 4 is in
+  `docs/decisions.md` (2026-12-19).
+- The silent-friends note only works with exactly two scored tracks and a known `mic_track`.

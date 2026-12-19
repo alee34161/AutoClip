@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import warnings
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -24,11 +25,13 @@ from autoclip.score import read_scores_csv
 
 log = logging.getLogger(__name__)
 
-FEATURE_SET_VERSION = 1
-GROUPS = ("rule", "classes", "loudness", "pitch", "timing", "embeddings")
+FEATURE_SET_VERSION = 2  # v2: level inputs (quiet sessions, REQ-12)
+GROUPS = ("rule", "classes", "loudness", "pitch", "timing", "level", "embeddings")
 ROLES = ("mic", "friends")
 SCORES_CSV = "scores.csv"
 CSV_SAME_RUN_SECONDS = 900  # score file written at most this long before the candidate list
+BOOTSTRAP_SAMPLES = 1000  # report error bars: resample recordings this many times (fixed seed)
+BOOTSTRAP_SEED = 0
 
 
 # ---------------------------------------------------------------------------
@@ -41,6 +44,7 @@ class Example:
     label: str  # clip | include | no
     groups: dict[str, np.ndarray]  # scalar feature groups
     emb: np.ndarray  # pooled embeddings, roles x segments x 1024
+    unsure: bool = False  # the rules put this moment in Unsure (not a main clip)
 
 
 @dataclass
@@ -50,6 +54,8 @@ class Dataset:
     skipped: dict[str, int] = field(default_factory=dict)
     recordings: int = 0
     recordings_without_classes: int = 0
+    hours: dict[int, float] = field(default_factory=dict)  # recording index -> length in hours
+    fully_labeled: set[int] = field(default_factory=set)  # every main + Unsure candidate usable
 
     def skip(self, reason: str) -> None:
         self.skipped[reason] = self.skipped.get(reason, 0) + 1
@@ -70,19 +76,25 @@ def group_names(class_names: list[str]) -> dict[str, list[str]]:
         "loudness": [f"{r}:{n}" for r in ROLES for n in F.LOUDNESS_NAMES],
         "pitch": [f"{r}:{n}" for r in ROLES for n in F.PITCH_NAMES],
         "timing": list(F.TIMING_NAMES),
+        "level": [f"{r}:{n}" for r in ROLES for n in F.LEVEL_NAMES] + ["friends:active_share"],
     }
 
 
 def example_from_arrays(z: dict[str, np.ndarray], label: dict, recording: int, mic_track: int,
                         class_data: dict | None, class_names: list[str]) -> Example:
-    """Turn one moment's saved arrays (+ optional score-file class data) into an Example."""
+    """Turn one moment's saved arrays (+ optional same-run score-file data) into an Example."""
     peak = float(z["peak_time"])
     roles = track_roles([int(t) for t in z["tracks"]], mic_track)
     nan = lambda k: np.full(k, np.nan)  # noqa: E731
     groups: dict[str, np.ndarray] = {"rule": np.array([float(label.get("score", np.nan))])}
-    loud, pitch, cls, emb = [], [], [], []
+    loud, pitch, cls, emb, level = [], [], [], [], []
     for r in ROLES:
         a = roles[r]
+        if class_data and a in class_data:  # whole-track levels from the score file
+            ct, _, cdb = class_data[a]
+            level.append(F.level_features(cdb, ct, peak))
+        else:
+            level.append(nan(len(F.LEVEL_NAMES)))
         if a is None or f"emb_{a}" not in z:
             loud.append(nan(len(F.LOUDNESS_NAMES)))
             pitch.append(nan(len(F.PITCH_NAMES)))
@@ -94,13 +106,16 @@ def example_from_arrays(z: dict[str, np.ndarray], label: dict, recording: int, m
         pitch.append(F.pitch_features(z[f"pitch_{a}"], z[f"pitch_range_{a}"], z[f"voiced_{a}"], t, peak))
         emb.append(F.pooled_embeddings(z[f"emb_{a}"], t, peak))
         if class_data and a in class_data:
-            ct, cp = class_data[a]
+            ct, cp, _ = class_data[a]
             cls.append(F.class_peaks(cp, ct, peak, class_names))
         else:
             cls.append(nan(len(class_names)))
     groups["loudness"] = np.concatenate(loud)
     groups["pitch"] = np.concatenate(pitch)
     groups["classes"] = np.concatenate(cls)
+    f_track = roles["friends"]
+    share = F.active_share(class_data[f_track][2]) if class_data and f_track in class_data else np.nan
+    groups["level"] = np.concatenate(level + [np.array([share])])
     m, f = roles["mic"], roles["friends"]
     groups["timing"] = (F.cross_track(z[f"db_{m}"], z[f"db_{f}"], z[f"times_{m}"], peak)
                         if m is not None and f"db_{m}" in z and f"db_{f}" in z else nan(len(F.TIMING_NAMES)))
@@ -108,7 +123,7 @@ def example_from_arrays(z: dict[str, np.ndarray], label: dict, recording: int, m
 
 
 def _class_data(work_dir: Path, stem: str, candidates_mtime: float) -> dict | None:
-    """Per-track (frame times, class probabilities) from the score file of the SAME run."""
+    """Per-track (frame times, class probabilities, dB) from the score file of the SAME run."""
     csv = work_dir / stem / SCORES_CSV
     if not csv.is_file():
         return None
@@ -116,7 +131,7 @@ def _class_data(work_dir: Path, stem: str, candidates_mtime: float) -> dict | No
     if not 0 <= gap <= CSV_SAME_RUN_SECONDS:  # rescored or re-run since: don't mix runs
         return None
     try:
-        return {t.audio_index: (t.center_s, t.class_probs) for t in read_scores_csv(csv)}
+        return {t.audio_index: (t.center_s, t.class_probs, t.db) for t in read_scores_csv(csv)}
     except Exception:  # malformed score file: no class inputs for this recording
         return None
 
@@ -130,12 +145,13 @@ def load_dataset(labels_dir: Path, work_dir: Path, mic_track: int, class_names: 
         try:
             cands = json.loads((d / CANDIDATES_JSON).read_text(encoding="utf-8"))
             peaks = {f"{c['set']}/{c['filename']}": float(c["peak_time"]) for c in cands["clips"]}
+            hours = float(cands["duration"]) / 3600
             labels = json.loads((d / LABELS_JSON).read_text(encoding="utf-8")).get("labels", {})
             class_data = _class_data(work_dir, stem, (d / CANDIDATES_JSON).stat().st_mtime)
         except Exception:  # damaged list/label/score file: skip this recording, keep going
             ds.skip("recording with unreadable clip list, labels or score file")
             continue
-        used = 0
+        used: set[str] = set()
         for key, lab in labels.items():
             if lab.get("label") not in ("clip", "include", "no"):
                 continue
@@ -156,14 +172,20 @@ def load_dataset(labels_dir: Path, work_dir: Path, mic_track: int, class_names: 
                 ds.skip("saved data doesn't match the clip list")
                 continue
             try:
-                ds.examples.append(example_from_arrays(z, lab, rec, mic_track, class_data, class_names))
+                ex = example_from_arrays(z, lab, rec, mic_track, class_data, class_names)
             except (KeyError, ValueError, TypeError):  # saved data missing expected parts
                 ds.skip("saved data incomplete")
                 continue
-            used += 1
+            ex.unsure = key.startswith("unsure/")  # the clip list's set, not the label's copy
+            ds.examples.append(ex)
+            used.add(key)
         if used:
             ds.recordings += 1
             ds.recordings_without_classes += class_data is None
+            if math.isfinite(hours) and hours > 0:
+                ds.hours[rec] = hours
+                if used == set(peaks):  # every main + Unsure candidate labeled and usable
+                    ds.fully_labeled.add(rec)
     return ds
 
 
@@ -278,11 +300,16 @@ class Result:
     clip_pairs: int = 0
     aps: list[float] = field(default_factory=list)
     p_at_n: list[float] = field(default_factory=list)
+    # per held-out recording (internal only; the report prints pooled numbers)
+    scores: dict[int, np.ndarray] = field(default_factory=dict)
+    rec_pairs: dict[int, tuple[float, int]] = field(default_factory=dict)
 
-    def add(self, scores: np.ndarray, labels: list[str]) -> None:
+    def add(self, scores: np.ndarray, labels: list[str], rec: int = 0) -> None:
         w, n = pairwise(scores, labels, ("clip", "include"))
         self.pair_wins += w
         self.pairs += n
+        self.scores[rec] = scores
+        self.rec_pairs[rec] = (w, n)
         w, n = pairwise(scores, labels, ("clip",))
         self.clip_wins += w
         self.clip_pairs += n
@@ -320,7 +347,7 @@ def cross_validate(ds: Dataset, groups: tuple[str, ...], clip_weight: float, l2:
         ytr, wtr = label_weights([e.label for e in train], clip_weight)
         Ztr, Zte = prepare_fold(train, test, groups, pca_components)
         model = LogisticRegression(l2).fit(Ztr, ytr, wtr)
-        res.add(model.decision(Zte), [e.label for e in test])
+        res.add(model.decision(Zte), [e.label for e in test], r)
     return res
 
 
@@ -328,14 +355,14 @@ def rule_baseline(ds: Dataset) -> Result:
     res = Result("hand-set rules (today)")
     for r in scorable_recordings(ds):
         test = [e for e in ds.examples if e.recording == r]
-        res.add(np.array([float(e.groups["rule"][0]) for e in test]), [e.label for e in test])
+        res.add(np.array([float(e.groups["rule"][0]) for e in test]), [e.label for e in test], r)
     return res
 
 
 def feature_aucs(ds: Dataset) -> list[tuple[str, float, int]]:
     """Per scalar input: pooled within-recording pairwise rate (0.5 = no signal)."""
     out = []
-    for g in ("rule", "classes", "loudness", "pitch", "timing"):
+    for g in ("rule", "classes", "loudness", "pitch", "timing", "level"):
         for j, name in enumerate(ds.names[g]):
             wins, pairs = 0.0, 0
             for r in sorted({e.recording for e in ds.examples}):
@@ -350,6 +377,109 @@ def feature_aucs(ds: Dataset) -> list[tuple[str, float, int]]:
 
 
 # ---------------------------------------------------------------------------
+# Uncertainty, review budget, cross-recording (REQ-11)
+# ---------------------------------------------------------------------------
+
+def spread(res: Result) -> tuple[float, float, float, int]:
+    """(min, median, max, n) of the per-recording yes>No rate (recordings with pairs only)."""
+    rates = [w / n for w, n in res.rec_pairs.values() if n]
+    if not rates:
+        return np.nan, np.nan, np.nan, 0
+    return float(min(rates)), float(np.median(rates)), float(max(rates)), len(rates)
+
+
+def bootstrap_interval(res: Result, minus: Result | None = None, samples: int = BOOTSTRAP_SAMPLES,
+                       seed: int = BOOTSTRAP_SEED) -> tuple[float, float, int]:
+    """95% interval of the pooled yes>No rate (or of res minus `minus`, scored on the same
+    pairs), resampling whole recordings. Returns (low, high, recordings)."""
+    recs = [r for r, (_, n) in res.rec_pairs.items() if n]
+    if not recs:
+        return np.nan, np.nan, 0
+    w = np.array([res.rec_pairs[r][0] - (minus.rec_pairs[r][0] if minus else 0.0) for r in recs])
+    n = np.array([res.rec_pairs[r][1] for r in recs], dtype=float)
+    idx = np.random.default_rng(seed).integers(0, len(recs), size=(samples, len(recs)))
+    stats = w[idx].sum(axis=1) / n[idx].sum(axis=1)
+    return float(np.percentile(stats, 2.5)), float(np.percentile(stats, 97.5)), len(recs)
+
+
+def review_order_scores(rule: np.ndarray, unsure: np.ndarray) -> np.ndarray:
+    """Today's review order as scores: every main clip (by rule score) before any Unsure one."""
+    order = np.lexsort((rule, ~unsure))  # ascending; main (unsure False) sorts last = best
+    out = np.empty(rule.size)
+    out[order] = np.arange(rule.size)
+    return out
+
+
+def top_n(scores: np.ndarray, hours: float, k_per_hour: float) -> np.ndarray:
+    """Mask of the top round(K x hours) moments (at least 1, at most all)."""
+    n = min(scores.size, max(1, round(k_per_hour * hours)))
+    mask = np.zeros(scores.size, dtype=bool)
+    mask[np.argsort(-scores, kind="stable")[:n]] = True
+    return mask
+
+
+@dataclass
+class Budget:
+    """Pooled over fully labeled recordings: positives found within the review budget."""
+    k: float
+    positives: int = 0
+    rules_found: int = 0
+    clf_found: int = 0
+    unsure_positives: int = 0
+    rules_unsure_found: int = 0
+    clf_unsure_found: int = 0
+
+
+def review_budget(ds: Dataset, rules: Result, clf: Result, k_values: tuple[float, ...]) -> list[Budget]:
+    out = [Budget(k) for k in k_values]
+    for r in sorted(ds.fully_labeled & clf.scores.keys() & rules.scores.keys()):
+        test = [e for e in ds.examples if e.recording == r]
+        y = np.array([e.label != "no" for e in test])
+        uns = np.array([e.unsure for e in test])
+        rule_order = review_order_scores(rules.scores[r], uns)
+        for b in out:
+            top_r = top_n(rule_order, ds.hours[r], b.k)
+            top_c = top_n(clf.scores[r], ds.hours[r], b.k)
+            b.positives += int(y.sum())
+            b.rules_found += int((y & top_r).sum())
+            b.clf_found += int((y & top_c).sum())
+            b.unsure_positives += int((y & uns).sum())
+            b.rules_unsure_found += int((y & uns & top_r).sum())
+            b.clf_unsure_found += int((y & uns & top_c).sum())
+    return out
+
+
+def pooled_across(ds: Dataset, res: Result) -> tuple[float, int]:
+    """yes>No with every recording's positives compared against EVERY recording's No moments:
+    shows whether scores mean the same thing in a quiet and a loud session."""
+    recs = sorted(res.scores)
+    if not recs:
+        return np.nan, 0
+    scores = np.concatenate([res.scores[r] for r in recs])
+    labels = [e.label for r in recs for e in ds.examples if e.recording == r]
+    w, n = pairwise(scores, labels, ("clip", "include"))
+    return (w / n if n else np.nan), n
+
+
+def flagged_per_hour(ds: Dataset, rules: Result, clf: Result) -> tuple[float, ...]:
+    """On fully labeled recordings, per hour of footage: No moments and positives that the rules
+    make main clips, and that the classifier scores above 0.5 probability."""
+    recs = sorted(ds.fully_labeled & clf.scores.keys())
+    hours = sum(ds.hours[r] for r in recs)
+    if not recs or hours <= 0:
+        return np.nan, np.nan, np.nan, np.nan
+    rn = rp = cn = cp = 0
+    for r in recs:
+        test = [e for e in ds.examples if e.recording == r]
+        y = np.array([e.label != "no" for e in test])
+        main = ~np.array([e.unsure for e in test])
+        hit = clf.scores[r] > 0  # decision > 0 <=> probability > 0.5
+        rn, rp = rn + int((main & ~y).sum()), rp + int((main & y).sum())
+        cn, cp = cn + int((hit & ~y).sum()), cp + int((hit & y).sum())
+    return rn / hours, rp / hours, cn / hours, cp / hours
+
+
+# ---------------------------------------------------------------------------
 # Report (aggregate numbers only)
 # ---------------------------------------------------------------------------
 
@@ -358,12 +488,14 @@ def _fmt(x: float) -> str:
 
 
 def build_report(ds: Dataset, clip_weight: float, l2: float, pca_components: int,
-                 commit: str = "unknown") -> str:
+                 commit: str = "unknown", review_per_hour: tuple[float, ...] = (5.0, 10.0, 20.0)) -> str:
     counts = {k: sum(e.label == k for e in ds.examples) for k in ("clip", "include", "no")}
     lines = [
         "auto-clipper classifier report (phase 3, PROVISIONAL: few labels, mostly one session)",
         f"feature set v{FEATURE_SET_VERSION}, saved-data format v{EMB_VERSION}, code {commit}",
-        f"settings: clip_weight {clip_weight:g}, l2_strength {l2:g}, pca_components {pca_components}",
+        f"settings: clip_weight {clip_weight:g}, l2_strength {l2:g}, pca_components {pca_components}, "
+        f"review_per_hour {', '.join(f'{k:g}' for k in review_per_hour)}",
+        f"error bars: 95% interval from {BOOTSTRAP_SAMPLES} resamples of whole recordings (seed {BOOTSTRAP_SEED})",
         f"examples: {len(ds.examples)} (Clip {counts['clip']}, Include {counts['include']}, No {counts['no']}) "
         f"from {ds.recordings} recording(s); {ds.recordings_without_classes} without class scores",
     ]
@@ -395,10 +527,56 @@ def build_report(ds: Dataset, clip_weight: float, l2: float, pca_components: int
         f"No moments ranked above a Clip: rules {base.clip_pairs - base.clip_wins:g} of {base.clip_pairs}, "
         f"classifier {full.clip_pairs - full.clip_wins:g} of {full.clip_pairs}",
         "('without X' rows: a LOWER number than the full classifier means X helps.)",
-        "",
-        "Strongest single inputs (yes>No rate; far from 0.50 either way = informative):",
     ]
+    lines += _uncertainty_lines(base, full)
+    lines += _budget_lines(ds, base, full, review_per_hour)
+    lines += _cross_recording_lines(ds, base, full)
+    lines += ["", "Strongest single inputs (yes>No rate; far from 0.50 either way = informative):"]
     for name, auc, pairs in feature_aucs(ds)[:12]:
         lines.append(f"  {name:42} {auc:5.2f}  ({pairs} pairs)")
     lines += ["", "Nothing was changed: clips are still chosen by the hand-set rules."]
     return "\n".join(lines)
+
+
+def _uncertainty_lines(base: Result, full: Result) -> list[str]:
+    lines = ["", "yes>No across test recordings:   min  median   max   95% interval   recordings"]
+    for name, res, minus in (("hand-set rules", base, None), ("classifier, all inputs", full, None),
+                             ("classifier minus rules", full, base)):
+        lo, hi, n = bootstrap_interval(res, minus)
+        mn, med, mx, _ = spread(res) if minus is None else (np.nan, np.nan, np.nan, n)
+        lines.append(f"  {name:28} {_fmt(mn)} {_fmt(med)} {_fmt(mx)}  {_fmt(lo)} to {_fmt(hi)}  {n:5d}")
+    lines.append("  (an interval for 'classifier minus rules' that includes 0 means no clear difference)")
+    return lines
+
+
+def _budget_lines(ds: Dataset, base: Result, full: Result, k_values: tuple[float, ...]) -> list[str]:
+    recs = len(ds.fully_labeled & full.scores.keys())
+    lines = ["", f"Review budget (fully labeled recordings: {recs}): share of Clip/Include moments found"
+                 " if you watch the top K per hour"]
+    pos_unsure = sum(e.unsure and e.label != "no" for e in ds.examples)
+    pos_all = sum(e.label != "no" for e in ds.examples)
+    if not recs:
+        lines += ["  needs fully labeled recordings (every main + Unsure clip of a recording labeled)",
+                  f"  all labels: {pos_unsure} of {pos_all} Clip/Include moments were in Unsure"]
+        return lines
+    lines.append(f"  {'K per hour':>10} {'rules':>12} {'classifier':>12}   Unsure positives in top K: rules / classifier")
+    for b in review_budget(ds, base, full, k_values):
+        pct = lambda x: f"{x}/{b.positives} {100 * x / b.positives:3.0f}%" if b.positives else "  -  "  # noqa: E731
+        lines.append(f"  {b.k:10g} {pct(b.rules_found):>12} {pct(b.clf_found):>12}   "
+                     f"{b.rules_unsure_found} / {b.clf_unsure_found} of {b.unsure_positives}")
+    lines.append(f"  all labels: {pos_unsure} of {pos_all} Clip/Include moments were in Unsure")
+    return lines
+
+
+def _cross_recording_lines(ds: Dataset, base: Result, full: Result) -> list[str]:
+    (rb, nb), (rc, nc) = pooled_across(ds, base), pooled_across(ds, full)
+    lines = ["", "Across recordings (quiet vs loud sessions): yes>No comparing moments of DIFFERENT recordings",
+             f"  hand-set rules {_fmt(rb)} ({nb} pairs), classifier {_fmt(rc)} ({nc} pairs)",
+             "  (classifier scores come from a different held-out model per recording: rough guide only)"]
+    rn, rp, cn, cp = flagged_per_hour(ds, base, full)
+    if np.isfinite(rn):
+        lines.append(f"  per hour, fully labeled recordings: rules' main clips {rn:.1f} No + {rp:.1f} Clip/Include;"
+                     f" classifier above 0.5: {cn:.1f} No + {cp:.1f} Clip/Include")
+    else:
+        lines.append("  per hour (No vs Clip/Include flagged): needs fully labeled recordings")
+    return lines

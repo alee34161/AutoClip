@@ -70,7 +70,8 @@ decided.
 - **2026-12-14 – It will replace the hand-set scoring**, but only switched on after the training
   results are reviewed together with the user.
 - **2026-12-14 – Labels Clip / Include / No** in a GUI Label view; Clip and Include are positive,
-  Clip weighted higher.
+  Clip weighted higher. ("Clip weighted higher" superseded by 2026-12-19 Classifier planning:
+  `clip_weight = 1.0`.)
 - **2026-12-14 – Embeddings stored only for labeled moments** (±10 s around the peak, per scored
   track), computed from the recording at labeling time, in `data/labels/`.
 - **2026-12-14 – Logistic regression first** (numpy, no new dependency), behind a swappable
@@ -143,7 +144,8 @@ decided.
 - **2026-12-16 – Build training now, results provisional, keep labeling.** Reason: 72 of 96
   labels come from one session; label more, especially Unsure clips in other sessions.
 - **2026-12-16 – Label weights:** Clip counts 2x Include (`clip_weight = 2.0`); positives and No
-  carry equal total weight.
+  carry equal total weight. (Clip 2x part superseded by 2026-12-19 Classifier planning:
+  `clip_weight = 1.0`; positives vs No balance unchanged.)
 - **2026-12-16 – Headline metric = within-recording pairwise rate** (Clip/Include ranked above
   No in the same recording), also reported for Clip only. Reason: scores are only comparable
   inside one recording.
@@ -212,3 +214,65 @@ decided.
   `peak_time`/`duration` was a separate small change: done 2026-12-17 (config validation refuses non-finite
   `pre_seconds`/`post_seconds`; candidate lists with non-finite duration or clip
   start/end/peak_time/score are refused).
+
+## Classifier planning (2026-12-19)
+- **2026-12-19 – `clip_weight = 1.0`** (committed 20108ad: `config.toml` and the `config.py`
+  fallback). Clip and Include now count the same in training. Supersedes the 2026-12-16 "Label
+  weights" entry (Clip 2x Include) and the "Clip weighted higher" part of the 2026-12-14 labels
+  entry. Reason: Clip vs Include differs by language context and humor, which the non-semantic
+  inputs cannot capture. Changed after seeing results, but for that reason and not the metric
+  (yes>No 0.70 at both weights; average precision 0.76 vs 0.78 and precision@N 0.63 vs 0.67,
+  within noise for 7 recordings / 10 Clips). The Clip label stays (re-cut, REQ-10) and the
+  report's Clip-only column stays; it is report-only and does not affect training or output.
+- **2026-12-19 – Next step: label more AND improve the training report** with: uncertainty across
+  recordings (spread + bootstrap by recording), review-budget recall (share of positives in the
+  top K candidates per hour, on fully labeled recordings only), and a main/Unsure breakdown.
+  Review budget: the report shows K = 5, 10 and 20 candidates per hour (new config key
+  `[classifier] review_per_hour = [5, 10, 20]`). Bootstrap: 1000 resamples by recording, fixed
+  seed, stated in the report header, fixed in code (not a config key; it only affects error-bar
+  precision, nothing to tune).
+  Reason: today's gain over the rules is within noise except on Clips; this makes the go/no-go
+  decision measurable without tuning to the data.
+- **2026-12-19 – Labeling plan:** fully label main + Unsure of 2 shorter sessions, then keep
+  labeling as now. Also re-open the recordings whose saved data is missing so it is recomputed.
+  Reason: the only way to measure how many good moments get buried.
+- **2026-12-19 – Go/no-go bar for phase 4, fixed before more results:** the classifier beats the
+  rules on review-budget recall at K = 10 candidates per hour on at least 3 fully labeled recordings and is not
+  worse on yes>No, AND the user's own judgment after watching one session ranked by classifier vs
+  rules. K = 10 (5 and 20 are reported too).
+- **2026-12-19 – Feature set v2 broader inputs** (before/after class segments, reaction duration,
+  both sides react, friends react after mic speech): not now; revisit after the fully labeled
+  sessions exist.
+- **2026-12-19 – Language/humor: not now;** rely on non-semantic inputs. The OBS hotkey marker
+  stays rejected; offline transcription is not planned.
+- **2026-12-19 – Quiet sessions:** the user raised that quiet recordings get normal talking
+  stretched to "fully loud" (relative loudness). Evidence: two short quiet recordings with a
+  silent friends track gave 3 main clips, all labeled No. First step is classifier inputs plus a
+  cross-recording metric only (report-only); decide on rule changes (speech-level reference or
+  absolute floor) after seeing it. The classifier gets BOTH absolute peak dBFS and peak vs the
+  recording's typical speech level, plus the friends track's active share; fixed before running,
+  judged by the report.
+- **2026-12-19 – Sessions where the friends track is silent all session:** note it in the run
+  summary only, for now; revisit after more solo sessions are labeled. "Silent" = the friends
+  track is active (above digital silence) less than 1% of the time (new config key, e.g.
+  `silent_track_active_share = 0.01`); no change to which clips are cut.
+- **2026-12-19 – Phase 4 leanings (to confirm when phase 4 starts):** re-rank the rules'
+  candidate pool with the classifier, with a wider pool (value set with the user); features
+  computed per candidate with the same code as labeling; output = top N per hour, but only
+  moments above a minimum probability (revisits the 2026-12-10 "no cap" decision; nothing is
+  dropped, below-threshold moments move to Unsure). Model saved as `.npz`/`.json`, no pickle.
+  Saved-data format v3 (class scores per moment) in phase 4.
+- **2026-12-19 – Silent-track key is `[tracks] silent_track_active_share = 0.01`** (not under
+  `[classifier]`). Reason: it is a track-layout / run-summary setting, not a classifier one.
+  Refines the silent-track entry above.
+- **2026-12-19 – Report "flagged" definition:** the classifier flags a moment when its probability
+  is above 0.5 (decision > 0); the rules flag their main clips. Clip/Include flagged per hour is
+  reported next to the No rate. Reason: the false-positive rate alone cannot be read without it.
+- **2026-12-19 – Top K per hour = round(K x recording hours)** (Python `round`, halves to even),
+  at least 1, at most all candidates. Accepted as is; effect tiny.
+- **2026-12-19 – Review-budget "today's order" for the rules = all main clips by rule score, then
+  Unsure by rule score.** The report also shows a bootstrap interval for "classifier minus rules"
+  on the same pairs (an interval including 0 = no clear difference).
+- **2026-12-19 – All-silent track:** friends-track active share is 0 (not missing), while
+  abs_peak_db and peak_vs_speech are missing. "Active" = more than 0.5 dB above the -100 dBFS
+  floor.

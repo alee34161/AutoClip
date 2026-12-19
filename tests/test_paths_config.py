@@ -112,3 +112,48 @@ def test_old_track_keys_give_clear_error():
     data["tracks"] = {"system_track": 0, "mic_track": 1, "mix_track": 0}
     with pytest.raises(ConfigError, match="replaced by"):
         parse_config(data)
+
+
+def test_req11_review_per_hour_config():
+    from conftest import base_config_data
+    from autoclip.config import parse_config
+
+    data = base_config_data()
+    assert parse_config(data).review_per_hour == (5.0, 10.0, 20.0)
+    data["classifier"]["review_per_hour"] = [10]
+    assert parse_config(data).review_per_hour == (10.0,)
+    for bad in ([], 5, "5", ["5"], [True], [5, None]):
+        data["classifier"]["review_per_hour"] = bad
+        with pytest.raises(ConfigError, match="review_per_hour"):
+            parse_config(data)
+    for bad in ([0], [-5], [5, float("inf")], [float("nan")]):
+        data["classifier"]["review_per_hour"] = bad
+        with pytest.raises(ConfigError, match="review_per_hour"):
+            parse_config(data)
+    del data["classifier"]["review_per_hour"]
+    with pytest.raises(ConfigError, match="review_per_hour"):
+        parse_config(data)
+
+
+def test_req13_silent_track_active_share_config():
+    from conftest import base_config_data
+    from autoclip.config import parse_config
+
+    data = base_config_data()
+    assert parse_config(data).silent_track_active_share == 0.01
+    for ok in (0, 1, 0.05):
+        data["tracks"]["silent_track_active_share"] = ok
+        assert parse_config(data).silent_track_active_share == ok
+    for bad in (-0.01, 1.5, float("nan"), float("inf"), "0.01", True):
+        data["tracks"]["silent_track_active_share"] = bad
+        with pytest.raises(ConfigError, match="silent_track_active_share"):
+            parse_config(data)
+
+
+def test_req11_req13_new_keys_documented_in_config_toml():
+    from autoclip.paths import REPO_ROOT
+
+    lines = (REPO_ROOT / "config.toml").read_text(encoding="utf-8").splitlines()
+    for key in ("review_per_hour", "silent_track_active_share"):
+        k = next(i for i, line in enumerate(lines) if line.startswith(f"{key} ="))
+        assert lines[k - 1].startswith("#")  # explained right above the key

@@ -38,9 +38,11 @@ class Config:
     score_tracks: tuple[int, ...] = ()  # audio stream positions; () = not confirmed
     mix_track: int = -1  # full-mix stream for labeled-moment game loudness; -1 = none
     mic_track: int = -1  # which scored track is the user's mic (classifier timing inputs)
+    silent_track_active_share: float = 0.01  # run summary: friends track below this share = silent
     clip_weight: float = 1.0  # classifier: Clip label weight relative to Include
     l2_strength: float = 1.0  # classifier: L2 regularization
     pca_components: int = 12  # classifier: compressed size of the sound summaries
+    review_per_hour: tuple[float, ...] = (5.0, 10.0, 20.0)  # report: review budgets (K per hour)
     chunk_seconds: float = 300.0
     disk_margin_gb: float = 5.0
 
@@ -70,6 +72,14 @@ def _int(table: dict, key: str, where: str = "") -> int:
     if isinstance(value, bool) or not isinstance(value, int):
         raise ConfigError(f"config.toml: '{where}{key}' must be a whole number, got {value!r}")
     return value
+
+
+def _review_per_hour(clf: dict) -> tuple[float, ...]:
+    value = _get(clf, "review_per_hour", "classifier.")
+    if (not isinstance(value, list) or not value
+            or any(isinstance(v, bool) or not isinstance(v, (int, float)) for v in value)):
+        raise ConfigError(f"config.toml: 'classifier.review_per_hour' must be a list of numbers, got {value!r}")
+    return tuple(float(v) for v in value)
 
 
 def _mic_track(tracks: dict) -> int:
@@ -143,9 +153,11 @@ def parse_config(data: dict) -> Config:
         score_tracks=_track_list(tracks),
         mix_track=_mix_track(tracks),
         mic_track=_mic_track(tracks),
+        silent_track_active_share=_num(tracks, "silent_track_active_share", "tracks."),
         clip_weight=_num(clf, "clip_weight", "classifier."),
         l2_strength=_num(clf, "l2_strength", "classifier."),
         pca_components=_int(clf, "pca_components", "classifier."),
+        review_per_hour=_review_per_hour(clf),
         chunk_seconds=_num(resources, "chunk_seconds", "resources."),
         disk_margin_gb=_num(resources, "disk_margin_gb", "resources."),
     )
@@ -193,6 +205,10 @@ def validate(cfg: Config) -> None:
         raise ConfigError("classifier.clip_weight and classifier.l2_strength must be > 0")
     if cfg.pca_components < 1:
         raise ConfigError("classifier.pca_components must be >= 1")
+    if not all(math.isfinite(k) and k > 0 for k in cfg.review_per_hour):
+        raise ConfigError("classifier.review_per_hour values must be > 0")
+    if not (math.isfinite(cfg.silent_track_active_share) and 0 <= cfg.silent_track_active_share <= 1):
+        raise ConfigError("tracks.silent_track_active_share must be between 0 and 1")
 
 
 def load_config(path: Path = DEFAULT_CONFIG_PATH) -> Config:

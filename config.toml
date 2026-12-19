@@ -161,6 +161,12 @@ mix_track = 0
 # (timing inputs are then left out).
 mic_track = 2
 
+# Run summary note only (never changes which clips are cut): if the friends track (the scored
+# track that isn't mic_track) is above digital silence less than this share of the recording,
+# the summary says so (likely a solo session; clips there are mostly your own talking).
+# 0.01 = 1% of the time. Raise to also flag sessions where friends barely spoke; 0 = never note.
+silent_track_active_share = 0.01
+
 # ---------------------------------------------------------------------------
 # Classifier training (roadmap step 8, phase 3): python scripts/train_classifier.py
 # Fixed before looking at results, so the report isn't tuned to these few sessions.
@@ -176,6 +182,10 @@ l2_strength = 1.0
 # The YAMNet sound summaries (6 x 1024 numbers per moment) are compressed to this many numbers
 # before training. Raise as you collect many more labels; lower if the report shows overfitting.
 pca_components = 12
+# Report only: "if you watch the top K candidates per hour of footage, what share of your
+# Clip/Include moments do you see?" One line per K. Add or change values to match how many
+# clips per hour you're willing to watch. The phase-4 go/no-go check uses 10.
+review_per_hour = [5, 10, 20]
 
 # ---------------------------------------------------------------------------
 # Resources

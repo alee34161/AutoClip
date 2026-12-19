@@ -1,7 +1,9 @@
 """Classifier inputs for one labeled moment, from its saved ±10 s data. Pure numpy, no I/O.
 
-All loudness inputs are RELATIVE (within the window), never absolute dB: mic gain differs
-between sessions. Track roles ("mic" = the user's microphone track, "friends" = the other
+The ±10 s loudness inputs are RELATIVE (within the window): mic gain differs between sessions.
+The level inputs (feature set v2) add the peak's absolute dBFS and the peak vs the recording's
+typical level, read from the whole-track score file, so quiet sessions can be told apart.
+Track roles ("mic" = the user's microphone track, "friends" = the other
 scored track, i.e. Discord) come from OBS track routing via config, never from voices.
 """
 
@@ -9,10 +11,13 @@ from __future__ import annotations
 
 import numpy as np
 
+from autoclip.score import DB_FLOOR
+
 # before / peak / after, in seconds relative to the clip's peak
 SEGMENTS = (("before", -10.0, -2.0), ("peak", -2.0, 2.0), ("after", 2.0, 10.0))
 EMB_DIM = 1024
 ACTIVE_DB_ABOVE_P20 = 10.0  # a frame counts as "someone speaking" this far above the quiet level
+SILENCE_MARGIN_DB = 0.5  # within this of DB_FLOOR = digital silence (float rounding in the CSV)
 
 
 def _mask(times: np.ndarray, peak: float, lo: float, hi: float) -> np.ndarray:
@@ -108,6 +113,31 @@ def cross_track(db_mic: np.ndarray, db_friends: np.ndarray, times: np.ndarray, p
         float(np.count_nonzero(np.diff(seq) != 0)) if seq.size > 1 else 0.0,
         share(am, -2, 2),
     ])
+
+
+LEVEL_NAMES = ("abs_peak_db", "peak_vs_speech")
+
+
+def above_silence(db: np.ndarray) -> np.ndarray:
+    """Frames above digital silence (the score file floors silence at DB_FLOOR)."""
+    return np.isfinite(db) & (db > DB_FLOOR + SILENCE_MARGIN_DB)
+
+
+def active_share(db: np.ndarray) -> float:
+    """Share of a whole track's frames above digital silence; NaN for an empty track."""
+    return float(above_silence(db).mean()) if db.size else np.nan
+
+
+def level_features(db: np.ndarray, times: np.ndarray, peak: float) -> np.ndarray:
+    """From a WHOLE track (score file): abs_peak_db = loudest non-silent frame within ±2 s of the
+    peak (absolute dBFS); peak_vs_speech = that minus the recording's typical level (median of
+    its non-silent frames). Silent frames are ignored; NaN when there is nothing to measure."""
+    act = above_silence(db)
+    pk = _mask(times, peak, -2, 2) & act
+    if not pk.any():
+        return np.array([np.nan, np.nan])
+    peak_db = float(db[pk].max())
+    return np.array([peak_db, peak_db - float(np.median(db[act]))])
 
 
 def class_peaks(class_probs: dict[str, np.ndarray], times: np.ndarray, peak: float,
