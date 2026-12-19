@@ -38,7 +38,7 @@ class Config:
     score_tracks: tuple[int, ...] = ()  # audio stream positions; () = not confirmed
     mix_track: int = -1  # full-mix stream for labeled-moment game loudness; -1 = none
     mic_track: int = -1  # which scored track is the user's mic (classifier timing inputs)
-    clip_weight: float = 2.0  # classifier: Clip label weight relative to Include
+    clip_weight: float = 1.0  # classifier: Clip label weight relative to Include
     l2_strength: float = 1.0  # classifier: L2 regularization
     pca_components: int = 12  # classifier: compressed size of the sound summaries
     chunk_seconds: float = 300.0

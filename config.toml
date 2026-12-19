@@ -166,9 +166,10 @@ mic_track = 2
 # Fixed before looking at results, so the report isn't tuned to these few sessions.
 # ---------------------------------------------------------------------------
 [classifier]
-# How much a "Clip" label counts compared with an "Include" label. Raise to push the model
-# toward clip-worthy moments only; lower toward everything you want included.
-clip_weight = 2.0
+# How much a "Clip" label counts compared with an "Include" label. 1.0 = treated the same
+# (what sets them apart is speech and humor, which these sound inputs can't hear). Raise to
+# push the model toward clip-worthy moments only.
+clip_weight = 1.0
 # Regularization strength (L2). Raise for a simpler, more cautious model (less overfitting
 # with few labels); lower to let it fit the labels more closely.
 l2_strength = 1.0
