@@ -19,3 +19,6 @@ data/
 *.wav
 *.m4a
 *.flac
+
+# Saved embeddings (derived from friends voices): never commit, even outside data/
+*.npz
