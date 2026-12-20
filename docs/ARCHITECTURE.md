@@ -1,4 +1,4 @@
-<!-- last-documented-commit: 20108ad -->
+<!-- last-documented-commit: 554cdb9 -->
 # Architecture
 
 ## Overview
@@ -8,6 +8,9 @@ custom classifier on YAMNet embeddings (roadmap step 8) is being built; phases 1
 clip selection still uses the hand-set rules.
 
 ## How to run/test
+- Install: `pip install --require-hashes -r requirements.txt` (every package is locked with
+  hashes). Set `review_dir` in the gitignored `config.local.toml`; the tracked `config.toml`
+  has an empty placeholder.
 - GUI: double-click `AutoClip.bat`. CLI: `python -m autoclip <file-or-folder> [--out DIR] ...`.
 - Tests: `.venv\Scripts\python.exe -m pytest -q` (synthetic audio only). Smoke test:
   `scripts/check_setup.py`. Classifier report: `scripts/train_classifier.py`.
@@ -51,8 +54,29 @@ See "Repo layout" in `docs/technical-notes.md`. In short: `autoclip/` (code), `t
    track that is not `mic_track`) is active less than `[tracks] silent_track_active_share` of the
    time, `RecordingResult.note` is shown in the summary. It changes no clips.
 
+8. Go-public hardening (REQ-14 to REQ-20; `docs/changes/2026-12-20-go-public-hardening.md`):
+   - Config: `config.py` reads `config.toml`, then merges the optional gitignored
+     `config.local.toml` on top (unknown keys refused).
+   - Paths: `paths.is_network_path` is an allowlist (relative and drive-letter paths only);
+     `require_local` also checks the resolved path. `cli.check_review_dir` returns a resolved
+     review folder that is absolute, local and outside the repo. `find_recordings` and candidate
+     lists refuse network paths. `pipeline.bad_stem_reason` skips unusable recording names
+     (`.`/`..`, trailing space or dot, Windows device names). `cli.cloud_warnings` warns (does
+     not refuse) when the repo, real `data/`/`models/`, review folder or input is in OneDrive,
+     Google Drive or Dropbox.
+   - ffmpeg/ffprobe: every call on a recording passes `extract.RECORDING_INPUT` (local files
+     only, `-format_whitelist` for the MP4/MOV family and Matroska/WebM) and
+     `extract.media_input(path)` (resolved absolute local path).
+   - YAMNet: `score.load_yamnet` checks the cache against a SHA-256 manifest
+     (`models/yamnet-manifest.json`, written after the first download); mismatch, extra or
+     missing file, or no manifest stops the run (delete `models/tfhub/` and re-download). The
+     two `TFHUB_*` environment overrides are removed before loading.
+   - Agents: `.claude/settings.json` has deny rules only (media, `.part`, `.npz`, embeddings,
+     `models/`); web-capable agents have no shell; `.github/CODEOWNERS` owns every path.
+     Rationale and layers are described in `WORKFLOW.md`.
+
 ## Key decisions
-See `docs/decisions.md`.
+See `docs/decisions.md` (agent and privacy setup also in `WORKFLOW.md`).
 
 ## Known limitations
 - Stream copy snaps to keyframes, so clip starts may shift slightly.
@@ -61,3 +85,10 @@ See `docs/decisions.md`.
 - Classifier results are provisional (few labels); the go/no-go bar for phase 4 is in
   `docs/decisions.md` (2026-12-19).
 - The silent-friends note only works with exactly two scored tracks and a known `mic_track`.
+- A `data/` folder that is a junction or symlink is not refused (only the cloud warning looks at
+  where it really is).
+- The YAMNet manifest is stored locally: it catches a swapped cache or a mirror, not an attacker
+  who can already write to `models/` or `.venv`. Deny rules in `.claude/settings.json` are
+  best-effort for shell commands.
+- `setuptools` 80.10.2 has two known advisories, accepted until `tensorflow-hub` drops
+  `pkg_resources` (see `docs/decisions.md`).

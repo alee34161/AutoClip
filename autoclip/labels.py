@@ -25,8 +25,8 @@ from pathlib import Path
 
 import numpy as np
 
-from autoclip.extract import LOCAL_FILES_ONLY, NO_WINDOW, SAMPLE_RATE, probe
-from autoclip.paths import require_within, safe_unlink
+from autoclip.extract import NO_WINDOW, RECORDING_INPUT, SAMPLE_RATE, MediaError, media_input, probe
+from autoclip.paths import is_network_path, require_within, safe_unlink
 from autoclip.pitch import frame_summary, yin_f0
 from autoclip.score import HOP_SAMPLES, MIN_SAMPLES, Yamnet, frame_count_ok, frame_db
 
@@ -82,6 +82,8 @@ CLIP_SETS = ("main", "unsure")
 def _check_candidates(cl: CandidateList, extensions: tuple[str, ...]) -> None:
     """Refuse a tampered/corrupt list: the clip paths built from it are opened with the default
     app and the recording path is handed to ffmpeg."""
+    if is_network_path(cl.recording):  # never contact another host (REQ-15)
+        raise ValueError("recording is on a network share")
     ext = cl.recording.suffix.lower()
     if ext not in extensions:
         raise ValueError(f"recording {cl.recording.name!r} is not a {'/'.join(extensions)} file")
@@ -252,9 +254,13 @@ def has_current_embedding(labels_dir: Path, stem: str, key: str) -> bool:
 def read_audio_segment(src: Path, audio_index: int, start: float, duration: float) -> np.ndarray:
     """Decode [start, start+duration) of one audio track to 16 kHz mono float32, piped from
     ffmpeg (no temp file). Used only to compute embeddings; samples are never stored."""
+    try:
+        src_arg = media_input(src)
+    except MediaError as e:
+        raise LabelError(str(e)) from e
     cmd = [
         "ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error",
-        "-ss", f"{start:.3f}", "-t", f"{duration:.3f}", *LOCAL_FILES_ONLY, "-i", str(src),
+        "-ss", f"{start:.3f}", "-t", f"{duration:.3f}", *RECORDING_INPUT, "-i", src_arg,
         "-map", f"0:a:{audio_index}", "-vn", "-sn", "-dn",
         "-ac", "1", "-ar", str(SAMPLE_RATE), "-f", "s16le", "pipe:1",
     ]

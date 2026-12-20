@@ -18,7 +18,7 @@ from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 
 from autoclip.config import Config, ConfigError, load_config
-from autoclip.paths import DATA_DIR, WORK_DIR, require_within
+from autoclip.paths import DATA_DIR, MODELS_DIR, REPO_ROOT, WORK_DIR, require_within
 
 log = logging.getLogger("autoclip.gui")
 
@@ -245,7 +245,7 @@ class App:
     def start(self, dry_run: bool) -> None:
         from tkinter import messagebox
 
-        from autoclip.cli import check_review_dir, find_recordings
+        from autoclip.cli import check_review_dir, cloud_warnings, find_recordings
 
         try:
             cfg = apply_settings(self.base_cfg, self.sens_var.get(), self.pre_var.get(), self.post_var.get())
@@ -256,8 +256,7 @@ class App:
             review_text = clean_path_text(self.review_var.get())
             if not review_text:
                 raise ValueError("Choose a review folder.")
-            review_dir = Path(review_text).resolve()
-            check_review_dir(review_dir)
+            review_dir = check_review_dir(Path(review_text))
         except (ValueError, ConfigError, FileNotFoundError) as e:
             messagebox.showerror("auto-clipper", str(e))
             return
@@ -275,6 +274,11 @@ class App:
         self.append("")
         self.append(f"=== {'Dry run' if dry_run else 'Making clips'}: {len(recordings)} recording(s) "
                     f"-> {review_dir}")
+        for warning in cloud_warnings(
+            {"auto-clipper folder": REPO_ROOT, "data folder": DATA_DIR.resolve(),
+             "models folder": MODELS_DIR.resolve(), "review folder": review_dir, "input": Path(input_text)}
+        ):
+            self.append(f"WARNING {warning}")
         threading.Thread(
             target=self.worker, args=(recordings, cfg, review_dir, dry_run), daemon=True
         ).start()
@@ -312,6 +316,7 @@ class App:
 
     # -- misc ----------------------------------------------------------------
     def open_labeler(self) -> None:
+        from autoclip.cli import check_review_dir
         from autoclip.label_gui import LabelWindow
 
         if self.label_window is not None and self.label_window.win.winfo_exists():
@@ -319,7 +324,7 @@ class App:
             self.label_window.win.lift()
             return
         self.label_window = LabelWindow(
-            self.root, lambda: Path(clean_path_text(self.review_var.get())).resolve(),
+            self.root, lambda: check_review_dir(Path(clean_path_text(self.review_var.get()))),
             self.base_cfg.recording_extensions, self.base_cfg.mix_track,
             self.base_cfg.recut_pre_seconds, self.base_cfg.recut_post_seconds,
             self.base_cfg.disk_margin_gb, self.recut_lock,

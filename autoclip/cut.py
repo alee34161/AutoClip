@@ -7,7 +7,7 @@ import subprocess
 from pathlib import Path
 
 from autoclip.detect import Clip
-from autoclip.extract import LOCAL_FILES_ONLY, NO_WINDOW
+from autoclip.extract import NO_WINDOW, RECORDING_INPUT, media_input
 from autoclip.paths import require_free_space, require_within
 
 log = logging.getLogger(__name__)
@@ -44,7 +44,7 @@ def cut_clip(src: Path, dst: Path, start: float, end: float, allowed_root: Path)
     cmd = [
         "ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-n",
         "-ss", f"{start:.3f}", "-to", f"{end:.3f}",
-        *LOCAL_FILES_ONLY, "-i", str(src),
+        *RECORDING_INPUT, "-i", media_input(src),
         "-map", "0", "-c", "copy",
         str(dst),
     ]

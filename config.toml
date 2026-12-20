@@ -9,8 +9,12 @@
 
 # Default review folder. Each recording gets its own subfolder here, named after the
 # recording file (without extension). Override per run with --out DIR.
+# Must be an absolute path OUTSIDE the auto-clipper folder (so clips can never be committed).
+# Left empty here on purpose: set your own in config.local.toml (gitignored, next to this
+# file), e.g.   review_dir = 'D:\Videos\AutoClip review'
+# Any key from this file can be overridden there; per-PC values belong there, not here.
 # Single quotes = TOML literal string, so backslashes need no escaping.
-review_dir = 'D:\Videos\Exports\AutoClips'
+review_dir = ''
 
 # File types treated as recordings when you pass a folder (only files directly in it).
 recording_extensions = [".mp4", ".mkv"]

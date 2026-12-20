@@ -85,6 +85,25 @@ def silent_friends_note(tracks: list[TrackScores], mic_track: int, min_share: fl
             " - likely a solo session")
 
 
+# Names Windows treats as devices, not files (with any extension): "NUL.mp4" -> folder "NUL".
+WINDOWS_DEVICE_NAMES = frozenset(
+    {"CON", "PRN", "AUX", "NUL"} | {f"{p}{i}" for p in ("COM", "LPT") for i in range(10)}
+)
+
+
+def bad_stem_reason(stem: str) -> str:
+    """Why a recording name can't be used for its folders, or "" if it's fine (REQ-16). "." and
+    ".." would point at the parent folders; Windows drops a trailing space or dot, so two
+    recordings could share one folder; Windows device names (CON, NUL, COM1, ...) aren't files."""
+    if stem in (".", "..") or not stem.strip():
+        return "unusable recording name (rename the file)"
+    if stem.endswith((" ", ".")):
+        return "recording name ends in a space or dot (rename the file)"
+    if stem.split(".")[0].strip().upper() in WINDOWS_DEVICE_NAMES:
+        return "recording name is a reserved Windows device name (rename the file)"
+    return ""
+
+
 def review_subfolder(review_dir: Path, recording: Path) -> Path:
     return review_dir / recording.stem
 
@@ -103,6 +122,9 @@ def score_recording(
 ) -> tuple[MediaInfo, list[TrackScores], Path | None]:
     """Extract + score every selected track. Temp WAVs are deleted after scoring unless
     keep_work; on any failure, every temp file created here is deleted."""
+    bad = bad_stem_reason(src.stem)
+    if bad:
+        raise ValueError(f"{src.name}: {bad}")
     info = probe(src)
     track_indices = select_tracks(info, cfg.score_tracks)
     work = require_within(work_dir / src.stem, work_dir)

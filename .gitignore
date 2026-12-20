@@ -19,6 +19,31 @@ data/
 *.wav
 *.m4a
 *.flac
+*.mov
+*.webm
+*.ts
+*.flv
+*.avi
+*.m4v
+*.mpg
+*.mp3
+*.ogg
+*.opus
+*.aac
+# Half-written re-cut clips
+*.part
 
 # Saved embeddings (derived from friends voices): never commit, even outside data/
 *.npz
+
+# Derived data (normally inside data/, listed again as a second safeguard)
+scores.csv
+candidates.json
+labels.json
+gui_state.json
+calibration.png
+report-*.txt
+config.local.toml
+
+# Local hand-off notes (never committed)
+temp.md

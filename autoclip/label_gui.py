@@ -186,10 +186,11 @@ class LabelWindow:
         cand = self.current()
         if not cand or not self.cands:
             return
-        clip_dir = self.get_review_dir() / self.cands.stem
         try:  # only ever open files inside this recording's clip folder
-            path = require_within(clip_path(self.get_review_dir(), self.cands.stem, cand), clip_dir)
-        except UnsafePathError as e:
+            review_dir = self.get_review_dir()
+            clip_dir = review_dir / self.cands.stem
+            path = require_within(clip_path(review_dir, self.cands.stem, cand), clip_dir)
+        except (UnsafePathError, ValueError) as e:  # ValueError: review folder not allowed
             messagebox.showerror("auto-clipper", str(e), parent=self.win)
             return
         if not path.is_file():
@@ -254,6 +255,11 @@ class LabelWindow:
             messagebox.showinfo("auto-clipper", "A re-cut is still running. Try again when it has finished.",
                                 parent=self.win)
             return
+        try:
+            review_dir = self.get_review_dir()
+        except ValueError as e:  # review folder not allowed (REQ-14)
+            messagebox.showerror("auto-clipper", str(e), parent=self.win)
+            return
         n = sum(1 for c in self.cands.clips if self.store.get(c.key) == RECUT_LABEL)
         if not n:
             messagebox.showinfo("auto-clipper", "No moments labeled Clip in this recording yet.",
@@ -267,7 +273,7 @@ class LabelWindow:
         frm.pack(fill="both", expand=True)
         ttk.Label(frm, justify="left", text=(
             f"Cut {n} moment(s) labeled Clip again, from the recording, into\n"
-            f"{self.get_review_dir() / self.cands.stem / 'recut'}\n"
+            f"{review_dir / self.cands.stem / 'recut'}\n"
             "Your existing clips are kept; files already in recut are skipped.")).grid(
             row=0, column=0, columnspan=2, sticky="w", pady=(0, 8))
         pre_var = self.tk.StringVar(value=f"{self.recut_defaults[0]:g}")

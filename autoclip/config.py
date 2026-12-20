@@ -10,6 +10,8 @@ from pathlib import Path
 from autoclip.paths import REPO_ROOT
 
 DEFAULT_CONFIG_PATH = REPO_ROOT / "config.toml"
+# Optional per-PC overrides next to config.toml (gitignored): personal paths such as review_dir.
+LOCAL_CONFIG_NAME = "config.local.toml"
 
 
 class ConfigError(ValueError):
@@ -211,12 +213,36 @@ def validate(cfg: Config) -> None:
         raise ConfigError("tracks.silent_track_active_share must be between 0 and 1")
 
 
-def load_config(path: Path = DEFAULT_CONFIG_PATH) -> Config:
-    if not path.is_file():
-        raise ConfigError(f"config file not found: {path}")
+def _read_toml(path: Path) -> dict:
     with path.open("rb") as f:
         try:
-            data = tomllib.load(f)
+            return tomllib.load(f)
         except tomllib.TOMLDecodeError as e:
-            raise ConfigError(f"config.toml is not valid TOML: {e}") from e
+            raise ConfigError(f"{path.name} is not valid TOML: {e}") from e
+
+
+def merge_local(base: dict, local: dict, where: str = "") -> dict:
+    """config.toml values with config.local.toml's on top (REQ-17). A local key must exist in
+    config.toml (catches typos that would otherwise be ignored silently)."""
+    out = dict(base)
+    for key, value in local.items():
+        if key not in base:
+            raise ConfigError(f"{LOCAL_CONFIG_NAME}: unknown key '{where}{key}' (not in config.toml)")
+        if isinstance(base[key], dict):
+            if not isinstance(value, dict):
+                raise ConfigError(f"{LOCAL_CONFIG_NAME}: '{where}{key}' must be a [table] like in config.toml")
+            out[key] = merge_local(base[key], value, f"{where}{key}.")
+        else:
+            out[key] = value
+    return out
+
+
+def load_config(path: Path = DEFAULT_CONFIG_PATH) -> Config:
+    """Read config.toml, plus the optional gitignored config.local.toml next to it."""
+    if not path.is_file():
+        raise ConfigError(f"config file not found: {path}")
+    data = _read_toml(path)
+    local = path.with_name(LOCAL_CONFIG_NAME)
+    if local.is_file():
+        data = merge_local(data, _read_toml(local))
     return parse_config(data)

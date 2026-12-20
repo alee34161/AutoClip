@@ -176,3 +176,124 @@ notes it. "Active" means above digital silence.
   `config.toml`. It sits under `[tracks]`, not `[classifier]`: it is a track-layout / run-summary
   setting.
 - Tests use synthetic audio only.
+
+---
+
+## Go-public hardening (REQ-14 to REQ-20)
+Added 2026-12-20 before the repo is made public. Behavioral only; implementation is split
+into two code steps (REQ-14 to REQ-18 first, REQ-19 and REQ-20 second).
+
+## REQ-14: The review folder must be absolute and outside the repo
+**Status:** DONE
+**Description:** Clips are derived from private recordings, so they must never be written
+where git could pick them up.
+**Acceptance criteria:**
+- `review_dir` (from config or `--out`) must be an absolute path. A relative path is refused
+  with a clear message and nothing is written.
+- `review_dir` must not be the repo folder or inside it (checked after resolving the path, so
+  `..` segments and links cannot get around it). If it is, the run is refused with a clear
+  message and nothing is written.
+- The same checks apply to `--out`.
+- A review folder on a network share or a non-drive path (see REQ-15) is refused, including a
+  mapped network drive that resolves to a network path.
+- The tracked `config.toml` holds only a placeholder `review_dir` (see REQ-17), so a fresh
+  clone must be configured before it can write clips.
+
+## REQ-15: Recordings on network shares are refused
+**Status:** DONE
+**Description:** Reading recordings from a network location could expose them to other
+machines or make path checks unreliable.
+**Acceptance criteria:**
+- A recording path (an input file, an input folder, or a `recording` entry in a candidate
+  list) on a Windows network share (`\\host\share` form, or the extended `\\?\UNC\` form) is
+  refused with a clear message.
+- The check is an allowlist, done on the path text before anything is opened: only relative
+  paths and drive-letter paths (`X:\`, `\\?\X:\`, `\\.\X:\`) count as local. Everything else
+  that starts with a slash or backslash is refused: UNC, volume-GUID, device, `\??\` and
+  root-relative paths. A mapped network drive that resolves to a network path is refused too.
+- For a batch, a refused recording is reported and the rest of the batch continues; a refused
+  input folder refuses the whole input.
+- A refused candidate-list entry means that list is not loaded and nothing is written from it.
+- Local drive paths are unaffected.
+
+## REQ-16: Unusable recording names are skipped
+**Status:** DONE
+**Description:** Some file names break the per-recording output and work folders or collide on
+Windows.
+**Acceptance criteria:**
+- A recording whose name without extension (stem) is `.` or `..`, or ends in a space or a
+  dot, is skipped with a message that says why.
+- The batch continues with the remaining recordings; the skip appears in the per-recording
+  summary as skipped (REQ-7).
+- No work or output folder is created for a skipped recording.
+- A stem that is a Windows device name (CON, PRN, AUX, NUL, COM0-9, LPT0-9, with any
+  extension after it) is skipped the same way.
+- Ordinary names (including ones with spaces or dots in the middle) are unaffected.
+
+## REQ-17: Per-machine overrides in an untracked `config.local.toml`
+**Status:** DONE
+**Description:** Machine-specific values (such as `review_dir`) live outside git.
+**Acceptance criteria:**
+- An optional `config.local.toml` next to `config.toml` is read if present. Its keys override
+  the same keys in `config.toml`; keys it does not set keep the `config.toml` value.
+- If the file is absent, behavior is unchanged from using `config.toml` alone.
+- `config.local.toml` is gitignored. The tracked `config.toml` contains a placeholder
+  `review_dir`, not a real personal path.
+- The same validation applies to the merged values (for example REQ-14 for `review_dir`,
+  and the existing rejection of non-finite numbers).
+- A key in `config.local.toml` that does not exist in `config.toml` (a typo), or a single
+  value where `config.toml` has a table, is refused with a message naming the key.
+- A malformed `config.local.toml` produces a clear error naming the file, not a crash trace.
+
+## REQ-18: Warning when data is in a cloud-synced folder
+**Status:** DONE
+**Description:** The privacy rules keep recordings, `data/` and clips out of cloud-synced
+folders. This makes a violation visible at startup.
+**Acceptance criteria:**
+- At startup, a warning (not a refusal) is printed if the repo folder, the review folder or
+  an input path is inside a OneDrive folder (including the locations named by the
+  `OneDrive` and `OneDriveConsumer` environment variables), a Google Drive folder, or a
+  Dropbox folder.
+- OneDrive detection also covers the `OneDriveCommercial` environment variable.
+- The warning names which location triggered it (auto-clipper folder, data folder, models
+  folder, review folder, or input), and the run continues. The real (resolved) `data/` and
+  `models/` folders are checked as well, so a link pointing into a synced folder is noticed.
+- No warning when none of them is in such a folder.
+- The check makes no network call and reads no file contents.
+
+## REQ-19: YAMNet model files are integrity-checked
+**Status:** DONE
+**Description:** The only allowed download is the official YAMNet model (CLAUDE.md section
+2). After that download, the cached files must not change unnoticed.
+**Acceptance criteria:**
+- After the first successful download, a SHA-256 manifest of the cached model files is
+  recorded inside `models/` (gitignored).
+- Every model load verifies the cached files against the manifest. On a mismatch, a missing
+  listed file, or an unreadable manifest, the load stops with a clear message and the tool
+  does not use the model. An extra file in the cache that the manifest does not list also
+  fails the check.
+- If the cache exists with no manifest (for example from before this feature), the load is
+  refused with a clear message telling the user to delete `models/tfhub/` and re-download
+  the model (which records a new manifest). There is no silent load and no command that
+  records a manifest for an existing cache.
+- Environment overrides that weaken the model download are ignored: certificate-check
+  disabling (`TFHUB_DISABLE_CERT_VALIDATION`) and model-load-format overrides
+  (`TFHUB_MODEL_LOAD_FORMAT`) have no effect on loading YAMNet.
+- Works fully offline after the first download (no new network access).
+- Tests use synthetic stand-in files, never the real model download.
+
+## REQ-20: Only expected container formats are accepted for recordings
+**Status:** DONE
+**Description:** ffmpeg and ffprobe normally detect an input's format from its content, so a
+file with a misleading extension could be parsed by an unexpected demuxer.
+**Acceptance criteria:**
+- Every ffmpeg and ffprobe call that reads a recording accepts only the MP4/MOV family
+  (MP4, MOV, M4A, 3GP, 3G2, MJ2) and Matroska/WebM formats.
+- A file that is some other format (including one renamed to a media extension) is refused
+  with a clear message that names the allowed formats (MP4/MOV/MKV/WebM); in a batch, the recording is reported as an error and the rest
+  continue (REQ-7).
+- Normal OBS (MKV/MP4) and ShadowPlay (MP4) recordings are unaffected.
+- The ffmpeg safety rules in CLAUDE.md section 2 still apply (argument list, `-nostdin`, `-n`,
+  local files only).
+- Testable with synthetic media: a generated MP4 and a generated MKV are accepted; a generated
+  file of another format is refused.

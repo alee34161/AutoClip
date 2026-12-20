@@ -8,7 +8,7 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
-from autoclip.paths import require_free_space, require_within
+from autoclip.paths import UnsafePathError, require_free_space, require_local, require_within
 
 log = logging.getLogger(__name__)
 
@@ -16,9 +16,22 @@ SAMPLE_RATE = 16000
 WAV_BYTES_PER_SECOND = SAMPLE_RATE * 2  # mono, 16-bit PCM
 # Don't flash a console window per ffmpeg call when started from the GUI (Windows only).
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-# Input option for every ffmpeg/ffprobe call: only ever read local files, even if a file's
-# contents (e.g. a playlist renamed .mp4) point at other files or URLs.
-LOCAL_FILES_ONLY = ("-protocol_whitelist", "file")
+# Demuxers a recording may use (REQ-20): the MP4/MOV family and Matroska/WebM. ffmpeg picks
+# the format from the file's contents, so without this a file of another type (e.g. a playlist
+# renamed .mp4) could pull in other files.
+RECORDING_FORMATS = "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm"
+# Input options for every ffmpeg/ffprobe call on a recording: only local files, only the
+# recording formats above.
+RECORDING_INPUT = ("-protocol_whitelist", "file", "-format_whitelist", RECORDING_FORMATS)
+
+
+def media_input(path: Path) -> str:
+    """The recording path as passed to ffmpeg/ffprobe: resolved and absolute (so it can never
+    be read as an option, e.g. a file named "-x.mp4") and never on a network share (REQ-15)."""
+    try:
+        return str(require_local(path))
+    except UnsafePathError as e:
+        raise MediaError(str(e)) from e
 
 
 class MediaError(RuntimeError):
@@ -59,10 +72,15 @@ def _run(cmd: list[str]) -> subprocess.CompletedProcess:
 
 def probe(path: Path) -> MediaInfo:
     """Read container/stream metadata with ffprobe (no audio is decoded)."""
-    result = _run([
-        "ffprobe", "-v", "error", "-print_format", "json",
-        "-show_format", "-show_streams", *LOCAL_FILES_ONLY, str(path),
-    ])
+    try:
+        result = _run([
+            "ffprobe", "-v", "error", "-print_format", "json",
+            "-show_format", "-show_streams", *RECORDING_INPUT, media_input(path),
+        ])
+    except MediaError as e:  # REQ-20: say why, not just ffmpeg's "Invalid argument"
+        raise MediaError(
+            f"{path.name}: not an allowed recording format (MP4/MOV/MKV/WebM), or unreadable - {e}"
+        ) from e
     try:
         data = json.loads(result.stdout)
     except json.JSONDecodeError as e:
@@ -132,7 +150,7 @@ def extract_track(src: Path, audio_index: int, dst: Path, work_dir: Path) -> Pat
     dst.parent.mkdir(parents=True, exist_ok=True)
     _run([
         "ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-n",
-        *LOCAL_FILES_ONLY, "-i", str(src),
+        *RECORDING_INPUT, "-i", media_input(src),
         "-map", f"0:a:{audio_index}", "-vn", "-sn", "-dn",
         "-ac", "1", "-ar", str(SAMPLE_RATE), "-c:a", "pcm_s16le",
         str(dst),

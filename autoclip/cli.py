@@ -11,8 +11,8 @@ from typing import Callable
 
 from autoclip.config import Config, ConfigError, load_config
 from autoclip.detect import format_timestamp
-from autoclip.paths import WORK_DIR, is_within
-from autoclip.pipeline import RecordingResult, process_recording
+from autoclip.paths import DATA_DIR, MODELS_DIR, REPO_ROOT, WORK_DIR, UnsafePathError, cloud_sync_folder, is_within, require_local
+from autoclip.pipeline import RecordingResult, bad_stem_reason, process_recording
 from autoclip.score import Yamnet, load_yamnet
 
 log = logging.getLogger("autoclip")
@@ -25,7 +25,7 @@ def build_parser() -> argparse.ArgumentParser:
         "Source recordings are only read, never modified.",
     )
     p.add_argument("path", type=Path, help="a recording, or a folder (only files directly inside it)")
-    p.add_argument("--out", type=Path, help="review folder (default: review_dir in config.toml)")
+    p.add_argument("--out", type=Path, help="review folder (default: review_dir in config.toml / config.local.toml)")
     p.add_argument("--sensitivity", type=float, help="higher = more candidate clips (config default)")
     p.add_argument("--pre", type=float, help="seconds before the peak (default: pre_seconds)")
     p.add_argument("--post", type=float, help="seconds after the peak (default: post_seconds)")
@@ -35,6 +35,12 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def find_recordings(path: Path, extensions: tuple[str, ...]) -> list[Path]:
+    """Recordings at `path` (a file, or files directly in a folder), as resolved local paths.
+    Network shares are refused before anything is opened (REQ-15)."""
+    try:
+        path = require_local(path)
+    except UnsafePathError as e:
+        raise ValueError(str(e)) from e
     if path.is_file():
         if path.suffix.lower() not in extensions:
             raise ValueError(f"{path.name}: not a recording type from config ({', '.join(extensions)})")
@@ -44,10 +50,33 @@ def find_recordings(path: Path, extensions: tuple[str, ...]) -> list[Path]:
     raise FileNotFoundError(f"not found: {path}")
 
 
-def check_review_dir(review_dir: Path) -> None:
-    """The review folder must not be inside data/work (only temp files live there)."""
-    if is_within(review_dir, WORK_DIR):
-        raise ValueError(f"review folder must not be inside {WORK_DIR}")
+def check_review_dir(review_dir: Path) -> Path:
+    """The review folder must be an absolute local path outside the repo folder (so clips can
+    never be committed by accident, REQ-14, and never leave this PC). Returns it resolved."""
+    if not review_dir.is_absolute():
+        raise ValueError(
+            f"review folder must be an absolute path like D:\\Videos\\AutoClip review, got "
+            f"{'nothing' if str(review_dir) in ('', '.') else repr(str(review_dir))} (set review_dir in config.local.toml, or use --out)"
+        )
+    try:  # nothing leaves this PC: no network review folder (incl. mapped drives)
+        resolved = require_local(review_dir)
+    except UnsafePathError as e:
+        raise ValueError(f"review folder: {e}") from e
+    if is_within(resolved, REPO_ROOT):
+        raise ValueError(f"review folder must be outside the auto-clipper folder {REPO_ROOT}")
+    return resolved
+
+
+def cloud_warnings(locations: dict[str, Path]) -> list[str]:
+    """One warning per location (role -> path, e.g. "review folder") that sits in a
+    cloud-synced folder (REQ-18; warn, don't refuse)."""
+    out = []
+    for role, p in locations.items():
+        cloud = cloud_sync_folder(p)
+        if cloud:
+            out.append(f"{role} {p} is inside a cloud-synced folder ({cloud}): recordings, clips "
+                       "and data/ should stay off cloud sync (see README, Privacy)")
+    return out
 
 
 def _plan_lines(planned) -> list[str]:
@@ -121,6 +150,11 @@ def run(
             ))
             continue
         seen_stems[stem_key] = src
+        bad = bad_stem_reason(src.stem)
+        if bad:
+            log.warning("skipping %s: %s", src.name, bad)
+            results.append(RecordingResult(src, "skipped", bad))
+            continue
         try:
             result = process_recording(src, cfg, get_yamnet, review_dir, work_dir, dry_run, keep_work)
         except Exception as e:  # one bad recording must not stop the batch
@@ -148,12 +182,16 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: {e}", file=sys.stderr)
         return 2
 
-    review_dir = (args.out or cfg.review_dir).resolve()
     try:
-        check_review_dir(review_dir)
+        review_dir = check_review_dir(args.out or cfg.review_dir)
     except ValueError as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
+    for warning in cloud_warnings(
+        {"auto-clipper folder": REPO_ROOT, "data folder": DATA_DIR.resolve(),
+         "models folder": MODELS_DIR.resolve(), "review folder": review_dir, "input": args.path}
+    ):
+        log.warning(warning)
     if not recordings:
         print(f"no recordings ({', '.join(cfg.recording_extensions)}) found in {args.path}")
         return 0

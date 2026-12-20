@@ -1,4 +1,5 @@
-"""Path safety: the tool writes only to data/ and the review folder, and deletes only its own
+"""Path safety: the tool writes only to data/, the review folder and models/ (the YAMNet cache
+and its SHA-256 manifest), and deletes only its own
 temp files in data/work/ plus, when the user clears a label, that moment's embedding file in
 data/labels/<recording>/embeddings/, plus a re-cut's own temporary .part file in
 <review folder>/<recording>/recut/ when ffmpeg fails (CLAUDE.md §2)."""
@@ -6,7 +7,10 @@ data/labels/<recording>/embeddings/, plus a re-cut's own temporary .part file in
 from __future__ import annotations
 
 import logging
+import os
+import re
 import shutil
+from collections.abc import Mapping
 from pathlib import Path
 
 log = logging.getLogger(__name__)
@@ -62,6 +66,51 @@ def safe_rmdir_if_empty(path: Path, work_dir: Path) -> None:
         raise UnsafePathError(f"refusing to remove folder {resolved}")
     if resolved.is_dir() and not any(resolved.iterdir()):
         resolved.rmdir()
+
+
+def is_network_path(path: Path | str) -> bool:
+    """True unless `path` is a plain local path (REQ-15). Allowlist: relative paths and
+    drive-letter paths (C:\\..., or the long forms \\\\?\\C:\\... and \\\\.\\C:\\...) are local;
+    every other path starting with a slash or backslash is refused: network shares
+    (\\\\host\\share, \\\\?\\UNC\\..., \\??\\UNC\\...), devices, volume GUIDs, root-relative paths.
+    Pure string check: it never touches the path (opening a \\\\host path would contact it)."""
+    s = str(path).replace("/", "\\")
+    if not s.startswith("\\"):
+        return False
+    return not re.match(r"\\\\[?.]\\[A-Za-z]:(\\|$)", s)
+
+
+def require_local(path: Path) -> Path:
+    """Return the resolved path, or raise if it is on a network share (REQ-15). Checked before
+    resolving (no network access) and after (a mapped network drive resolves to \\\\host\\...)."""
+    if is_network_path(path):
+        raise UnsafePathError(f"refusing network or non-drive path {path}: use a local drive (e.g. D:\\...)")
+    resolved = path.resolve()
+    if is_network_path(resolved):
+        raise UnsafePathError(f"refusing network path {resolved}: use a local drive (e.g. D:\\...)")
+    return resolved
+
+
+CLOUD_ENV_VARS = ("OneDrive", "OneDriveConsumer", "OneDriveCommercial")
+CLOUD_FOLDER_NAMES = ("onedrive", "google drive", "googledrive", "my drive", "dropbox")
+
+
+def cloud_sync_folder(path: Path, env: Mapping[str, str] | None = None) -> str | None:
+    """Name of the cloud-synced folder `path` is in (OneDrive, Google Drive, Dropbox), or None.
+    Looks only at the path text and the OneDrive environment variables; no network (REQ-18)."""
+    env = os.environ if env is None else env
+    p = os.path.normcase(os.path.abspath(path))
+    for var in CLOUD_ENV_VARS:
+        root = env.get(var)
+        if root:
+            r = os.path.normcase(os.path.abspath(root)).rstrip("\\/")
+            if p == r or p.startswith(r + os.sep):
+                return f"OneDrive ({var})"
+    for part in Path(os.path.abspath(path)).parts:
+        low = part.lower()
+        if any(low == n or low.startswith(n + " ") or low.startswith(n + "-") for n in CLOUD_FOLDER_NAMES):
+            return part
+    return None
 
 
 def existing_ancestor(path: Path) -> Path:

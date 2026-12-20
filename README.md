@@ -1,17 +1,47 @@
 # auto-clipper
 
-Scans session recordings **after** a session and cuts candidate highlight clips
-where the voice chat erupts (laughter, shouting, cheering). Runs entirely on your PC.
+## What it is
+You and your friends play a game together and talk on voice chat. Somewhere in a three-hour
+recording there are a few seconds where everyone cracks up or screams. **auto-clipper** finds
+those moments after the session and cuts each one into a short clip, so you don't have to
+scrub through hours of video yourself.
+
+It is built privacy-first, because recordings contain your friends' voices:
+
+- It runs entirely on your own PC. It never uploads anything and has no analytics.
+- It does not transcribe speech and does not identify who is speaking. It only looks at sound
+  types (laughter, shouting...), loudness, and voice pitch relative to each track's normal level.
+- It only reads your recordings; it never changes or deletes them.
+
+> **Tell your friends.** Before you share any clip, let the people in it know that voice chat
+> is being auto-clipped, and get their OK.
 
 This was created as a project to practice multi-agent development environments and safe
 LLM usage regarding handling of sensitive data, addressing security layers, and planning
 requirements/features. Claude Code was used exclusively for these purposes.
 
-> **Tell your friends.** Recordings contain your friends' voices. Before you share any
-> clip, let the people in it know that voice chat is being auto-clipped, and get their OK.
-> The tool itself never uploads anything, never transcribes speech, and never identifies
-> who is speaking: it only looks at sound types (laughter, shouting...), loudness, and voice
-> pitch relative to each track's normal level.
+## Highlights
+- **Offline machine learning:** Google's YAMNet sound-classification model (downloaded once,
+  integrity-checked, then used fully offline), plus a custom classifier trained on the user's
+  own labels (report stage).
+- **Privacy and security enforced, not just written:** path checks in code (no network paths,
+  review folder outside the repo, recordings read-only), a SHA-256 check of the model files,
+  hash-locked dependencies, agent permission deny rules, and `.gitignore` safeguards for
+  anything derived from voices.
+- **Multi-agent development workflow with Claude Code:** a main session plus specialist
+  agents (planner, test-writer, reviewer, security-reviewer, doc-writer, ...) with a
+  small/large change process, written requirements and a decision log.
+- **Tested:** 461 automated tests using only synthetic audio (generated tones, noise, silence),
+  never real recordings.
+
+## How it was built
+The code was written in a Claude Code session working with a set of role-specific agents under
+written rules: every non-trivial change is planned with the user, reviewed for correctness and
+for security, and documented. See **[WORKFLOW.md](WORKFLOW.md)** for the agent roles, the
+process, the rules and a worked example (the security hardening done before making this
+repository public).
+
+This is a personal project: **outside contributions (pull requests, patches) are not accepted.**
 
 ## Setup (Windows 11, PowerShell)
 
@@ -19,12 +49,19 @@ requirements/features. Claude Code was used exclusively for these purposes.
 winget install Gyan.FFmpeg            # then restart the terminal / VS Code so PATH updates
 py -3.12 -m venv .venv
 .\.venv\Scripts\Activate.ps1
-pip install -r requirements.txt
+pip install --require-hashes -r requirements.txt
 python scripts/check_setup.py         # smoke test; must end with "All checks passed."
 ```
 
+Next, copy your own settings into `config.local.toml` (next to `config.toml`, gitignored):
+at minimum `review_dir = 'D:\Videos\AutoClip review'`, an absolute local folder **outside**
+this project folder (the tool refuses anything else). Any other key from `config.toml` can be
+overridden there too.
+
 The first `check_setup.py` run downloads YAMNet once from the official TF Hub handle into
-`models/tfhub/`. After that the tool works fully offline. To confirm, disconnect from the
+`models/tfhub/` and records a SHA-256 manifest of the files. Every later load verifies it (if
+it fails, delete `models/tfhub/` and run again). After the download the tool works fully
+offline. To confirm, disconnect from the
 network and run `python scripts/check_setup.py` again.
 
 ## Recording with OBS (recommended)
@@ -84,7 +121,7 @@ Double-click **`AutoClip.bat`** in the project folder (or run `python -m autocli
 
 - **File...** / **Folder...** pick a recording or a folder of recordings with the normal
   Windows picker. You can also paste a path (Explorer's *Copy as path* quotes are fine).
-- **Review folder** defaults to `review_dir` from `config.toml`; **Browse...** to change it.
+- **Review folder** defaults to `review_dir` from `config.local.toml`/`config.toml`; **Browse...** to change it.
 - **Sensitivity / Seconds before / after peak**: same as the command-line options.
   **Reset to config.toml** restores the defaults.
 - **Dry run (preview)** lists the clips it would make; **Make clips** writes them.
@@ -138,7 +175,7 @@ python -m autoclip <recording-or-folder> [--out DIR] [--sensitivity X] [--pre S]
 ```
 
 - A folder means the `.mp4`/`.mkv` files directly inside it (not subfolders).
-- Clips go to `review_dir` from `config.toml` (or `--out DIR`), one subfolder per recording,
+- Clips go to `review_dir` from `config.local.toml`/`config.toml` (or `--out DIR`), one subfolder per recording,
   named after the recording.
 - Clip names are **rank + peak time**: `03_00-41-12.mp4` = 3rd-strongest moment, peaking at
   00:41:12 in the recording.
@@ -200,11 +237,20 @@ python -m pytest
 Tests use synthetic audio only (generated tones, noise, silence), never real recordings.
 Tests that need ffmpeg or the cached YAMNet model are skipped if those are missing.
 
+## Reporting problems
+
+Never attach or paste recordings, clips, or anything from `data/` (scores, labels, embeddings).
+Logs can contain absolute file paths and recording names: replace them (for example with
+`<recording>`) before pasting a log anywhere.
+
 ## Privacy
 
 - No network access except the one-time YAMNet download.
+- Recordings on network shares are refused, and the review folder must be outside this project
+  folder.
 - No speech recognition, transcription or speaker identification.
 - `data/`, `models/` and all media files are gitignored. Score CSVs, plots, labels and the
   per-moment data in `data/labels/` are derived from your friends' voices: keep them local.
 - Keep this project's `data/` folder, your review folder and your recordings out of OneDrive,
-  Google Drive, Dropbox or any other cloud-synced/backed-up folder.
+  Google Drive, Dropbox or any other cloud-synced/backed-up folder. The tool warns at startup
+  if it finds one in those.

@@ -53,8 +53,14 @@ def test_disk_space_check(tmp_path):
         require_free_space(tmp_path, 0, 1e9, "test")
 
 
-def test_repo_config_loads():
-    cfg = load_config()
+def test_repo_config_loads(tmp_path):
+    import shutil
+
+    from autoclip.paths import REPO_ROOT
+
+    # only the tracked config.toml (a copy without the user's gitignored config.local.toml)
+    shutil.copyfile(REPO_ROOT / "config.toml", tmp_path / "config.toml")
+    cfg = load_config(tmp_path / "config.toml")
     assert cfg.recording_extensions == (".mp4", ".mkv")
     assert "Laughter" in cfg.class_weights
 

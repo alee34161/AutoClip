@@ -415,9 +415,11 @@ def test_req11_false_positives_per_hour():
 
 
 def test_req11_clip_and_include_weigh_the_same():
-    from autoclip.config import load_config
+    from autoclip.config import parse_config
+    from conftest import base_config_data
 
-    assert load_config().clip_weight == 1.0
+    # only the tracked config.toml, never the user's gitignored config.local.toml
+    assert parse_config(base_config_data()).clip_weight == 1.0
     _, w = label_weights(["clip", "include", "no", "no"], 1.0)
     assert w[0] == pytest.approx(w[1])
 

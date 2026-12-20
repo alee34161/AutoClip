@@ -11,9 +11,12 @@ auto-clipper/
 ├─ CLAUDE.md
 ├─ README.md
 ├─ .gitignore            # .venv/ models/ data/ and media extensions
-├─ requirements.txt
+├─ requirements.txt      # every package hash-locked: pip install --require-hashes -r
 ├─ config.toml           # thresholds, padding, class weights (read with tomllib)
+├─ config.local.toml     # optional, gitignored: per-PC overrides (e.g. review_dir)
+├─ WORKFLOW.md           # multi-agent workflow and rule set (for reviewers)
 ├─ models/tfhub/         # YAMNet cache (gitignored)
+├─ models/yamnet-manifest.json # SHA-256 of the cache, written after first download
 ├─ data/                 # gitignored
 │  ├─ work/              # temp WAVs, score CSVs, plots
 │  ├─ labels/            # (step 8) per recording: candidates.json, labels, embeddings
@@ -21,6 +24,8 @@ auto-clipper/
 │  └─ clips/             # output clips
 ├─ AutoClip.bat          # double-click launcher for the GUI (.venv pythonw)
 ├─ .claude/agents/       # see CLAUDE.md §5
+├─ .claude/settings.json # deny rules only (no allow rules, no hooks)
+├─ .github/CODEOWNERS    # every path owned by the repo owner
 ├─ docs/
 │  ├─ requirements.md    # target behavior as REQ-n IDs
 │  ├─ technical-notes.md # this file
@@ -75,6 +80,25 @@ track. Single-track recordings are scored alone.
 **Never assume the order** for a new recorder/layout: check via `ffprobe`
 (`scripts/probe_tracks.py`) and the user's ears.
 
+## Path and input checks (REQ-14 to REQ-20)
+
+- Local = relative or drive-letter paths (`X:\`, `\\?\X:\`, `\\.\X:\`); any other path
+  starting with a slash or backslash (UNC, volume GUID, device, `\??\`, root-relative) is
+  refused (`paths.is_network_path`, string check only; `require_local` also checks the resolved
+  path). Applies to recordings, candidate-list entries and the review folder.
+- Recording names (stems) that are `.`/`..`, end in a space or dot, or are Windows device names
+  are skipped (`pipeline.bad_stem_reason`).
+- Every ffmpeg/ffprobe call on a recording: `extract.RECORDING_INPUT` =
+  `-protocol_whitelist file -format_whitelist mov,mp4,m4a,3gp,3g2,mj2,matroska,webm`, and the
+  path comes from `extract.media_input()` (resolved, absolute, local).
+- YAMNet: `models/yamnet-manifest.json` holds a SHA-256 per cached file. Verified on every load;
+  a cache without it is refused (delete `models/tfhub/`, re-download). `TFHUB_DISABLE_CERT_VALIDATION`
+  and `TFHUB_MODEL_LOAD_FORMAT` are removed from the environment first.
+- Startup cloud-sync warning (`cli.cloud_warnings`): OneDrive (`OneDrive`, `OneDriveConsumer`,
+  `OneDriveCommercial`), Google Drive, Dropbox.
+- Install: `pip install --require-hashes -r requirements.txt`; the file never has
+  `--index-url`, `--extra-index-url`, `--find-links`, VCS or URL entries.
+
 ## Cutting and clip windows
 
 - Fast stream copy only (`ffmpeg -ss <start> -to <end> -i in.mp4 -map 0 -c copy`) so all
@@ -95,7 +119,12 @@ track. Single-track recordings are scored alone.
 ## config.toml keys
 
 Required keys (values are set with the user during calibration, not invented):
-- `review_dir`: default output folder (CLI `--out` overrides)
+- `review_dir`: default output folder (CLI `--out` overrides). Must be an absolute local path
+  outside the repo folder (REQ-14). The tracked `config.toml` has an empty placeholder; set the
+  real value in `config.local.toml`
+- `config.local.toml` (optional, gitignored, next to `config.toml`): any key from `config.toml`
+  can be overridden there, tables (`[tracks]`, `[classifier]`, ...) key by key. A key that is
+  not in `config.toml`, or a value where `config.toml` has a table, is refused (REQ-17)
 - `pre_seconds`, `post_seconds`: context before/after the peak (CLI overrides allowed)
 - `recut_pre_seconds`, `recut_post_seconds`: defaults (20 / 10) pre-filled in the Label
   window's "Re-cut Clip labels" dialog; editable there each time

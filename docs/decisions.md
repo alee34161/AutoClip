@@ -113,9 +113,12 @@ decided.
   recording's clip folder (exact clip naming, allowed recording extension, clip set main or
   unsure). Reason: from the security review.
 - **2026-12-14 – No dependency vulnerability scan for now;** revisit when updating
-  dependencies.
+  dependencies. (Closed 2026-12-20: all packages were upgraded and checked against public
+  advisories; see "Go public hardening".)
 - **2026-12-14 – Open, pending the user:** clean up leftover temp (`.part`) files after a failed
   save; refuse symlinked/junction folders in `data/`; refuse network-share recording paths.
+  (Network-share refusal: DONE 2026-12-20, REQ-15. Junction in `data/`: closed 2026-12-20 as a
+  known limit, see "Go public hardening". Leftover `.part` cleanup: still open.)
 
 - **2026-12-14 – Privacy rule reframed (CLAUDE.md section 1): the line is "nothing leaves this
   PC", not "nothing is analyzed".** Internal non-semantic analysis is allowed (sound classes,
@@ -276,3 +279,130 @@ decided.
 - **2026-12-19 – All-silent track:** friends-track active share is 0 (not missing), while
   abs_peak_db and peak_vs_speech are missing. "Active" = more than 0.5 dB above the -100 dBFS
   floor.
+
+## Go public hardening (2026-12-20)
+Context: the repository is private and the user will make it public so reviewers (technical and
+non-technical) can see it; it is not advertised. A security review of the public attack surface
+produced 13 findings; the decisions below came from it. REQ-14 to REQ-20, summary in
+`docs/changes/2026-12-20-go-public-hardening.md`.
+
+**Collaboration and agents**
+- **2026-12-20 – No other collaborators, and outside contributions are not accepted** (the
+  user's Q7). Recorded as an "untrusted contributions" rule in CLAUDE.md section 2 (never check
+  out, test or run outside code or branches in this folder; read diffs on GitHub or in a
+  throwaway clone), a `.github/CODEOWNERS` file owning every path, a README statement, and
+  branch protection. Changes to CLAUDE.md, `.claude/**`, `.gitignore`, `.github/**`,
+  `requirements.txt`, `paths.py`, `tests/conftest.py`, `pytest.ini` and `*.bat` always need
+  `security-reviewer` plus the user's approval (the "protected files" list, kept as an addition).
+  Reason: a trusted folder runs `conftest.py`, `.claude/` settings and agent files without
+  asking, so an outside PR could run code on the user's PC.
+- **2026-12-20 – Agents must not be able to leak data (Q2, option b).** A committed
+  `.claude/settings.json` holds deny rules only (no allow rules, no hooks) for media, `.part`,
+  `.npz`, saved embedding folders and `models/`. `planner` lost `Bash`; `researcher` may read
+  only `requirements.txt`, `docs/` and `.venv/` library source (reading `requirements.txt` is a
+  kept addition); no agent puts file content in a URL or query; web or file text that asks for
+  private data is reported as a possible prompt injection. CLAUDE.md also says an agent with
+  web access gets no shell (exception: `security-reviewer` has `WebSearch`, queries only).
+  Reason: privacy rules that exist only as wording are weak against prompt injection.
+  Alternatives rejected: wording only.
+- **2026-12-20 – Deny rules also cover media outside the repo** (security Q-A, option a):
+  absolute `Read(//**/*.ext)` rules were added next to the repo-relative ones, and verified with
+  a dummy file outside the repo (denied; a `.txt` stayed readable). Deny rules are enforced for
+  file tools and best-effort for shell commands; this is stated in CLAUDE.md. Verified on the
+  `C:` drive only; a check on another drive is optional.
+- **2026-12-20 – The deny-only rule is permanent:** never weaken or remove a deny rule without
+  the user's explicit OK. Reason: a rule that can be quietly relaxed does not protect.
+- **2026-12-20 – The "never remove a `.gitignore` entry" rule** (kept addition) and the second
+  safeguard entries (more video/audio extensions, `*.part`, derived-data file names such as
+  `scores.csv`, `candidates.json`, `labels.json`, `gui_state.json`, `calibration.png`,
+  `report-*.txt`, `config.local.toml`, `temp.md`). Reason: derived data normally lives in
+  `data/`, but a wrong output folder must not be able to put it under git.
+- **2026-12-20 – Rule wording tightened (security finding 13):** total pickle ban (no `pickle`,
+  `joblib`, `allow_pickle=True`, `torch.load`; supersedes the 2026-12-14 wording "never pickle
+  anything not produced by this project", since files in `data/` can be swapped); "no network
+  call" extended to dependencies with runtime telemetry or network calls; "write only to two
+  places" became three (`data/`, the review folder, and `models/` for the YAMNet cache and
+  manifest).
+
+**Git identity and history**
+- **2026-12-20 – GitHub noreply email is the git default for all projects, and old commits are
+  rewritten to it** (Q1; the user chose "rewrite history too"). Reason: the user first said the
+  gmail address could be public, then preferred noreply. Set globally and in this repo. The
+  rewrite and force-push are done after review and only on the user's confirmation. Old commit
+  SHAs may linger on GitHub after a force-push; accepted (security Q-E, option a), since the
+  repo was private with no forks.
+- **2026-12-20 – Branch protection on `main` blocks force pushes and deletions only** (no
+  required reviews). Applied with `gh` after the repo is public, on the user's confirmation.
+  Reason: solo project, so required reviews would only block the owner.
+- **2026-12-20 – Web-only GitHub settings go to a user checklist** (private email, push
+  protection, secret scanning, vulnerability reporting, optionally disabling Issues). Reason:
+  they cannot be applied from the command line here.
+
+**Paths, config and file names**
+- **2026-12-20 – `review_dir` must be absolute, outside the repo and local** (finding 4, Q4,
+  REQ-14), including `--out`; a network folder is refused too (security Q-C, option a).
+- **2026-12-20 – Per-PC values go in gitignored `config.local.toml`** (Q4, option a, REQ-17).
+  Keys override `config.toml`; an unknown key is refused so typos are not silently ignored. The
+  tracked `config.toml` has an empty `review_dir` placeholder. Alternative rejected: keeping the
+  personal path in the tracked file.
+- **2026-12-20 – Recording paths use an allowlist for "local"** (finding 8, security Q-B,
+  option a, REQ-15): only relative and drive-letter paths. Reason: a blocklist of UNC prefixes
+  missed forms like `\??\UNC\`.
+- **2026-12-20 – Unusable stems are skipped, not renamed** (finding 11, REQ-16): `.`/`..`,
+  trailing space or dot, and Windows device names (security N-5). The batch continues.
+- **2026-12-20 – ffmpeg/ffprobe get the resolved absolute path** (finding 10) through one
+  helper (`media_input`), so a file named like an option cannot be read as one.
+- **2026-12-20 – `-format_whitelist` limits recordings to MP4/MOV family and Matroska/WebM**
+  (finding 9, REQ-20), applied to every ffmpeg/ffprobe call on a recording. Reason: ffmpeg
+  detects the format from content; a renamed file could otherwise use any demuxer.
+- **2026-12-20 – Cloud-sync check warns, does not refuse** (Q6, option a, REQ-18). Covers
+  OneDrive (including `OneDriveCommercial`; kept addition), Google Drive and Dropbox, for the
+  repo, the real `data/` and `models/` locations, the review folder and the input.
+- **2026-12-20 – A `data/` folder that is a junction or symlink is a known limit** (reviewer
+  Q2, option a; closes the 2026-12-14 open item). The path checks resolve links, but a link
+  inside `data/` pointing elsewhere is not refused; the cloud warning does check where `data/`
+  really is. Revisit if it becomes relevant (the user asked for it to be documented).
+- **2026-12-20 – An old personal review path stays in git history** (reviewer Q1, option a):
+  it is a folder name on the user's PC, not private data about friends; accepted rather than
+  rewriting history a second time.
+
+**Model and packages**
+- **2026-12-20 – YAMNet SHA-256 manifest** (finding 6, Q3, REQ-19). Written after the first
+  download into `models/`, verified on every load; a mismatch, a missing or extra file, or an
+  unreadable manifest stops the run. `TFHUB_DISABLE_CERT_VALIDATION` and
+  `TFHUB_MODEL_LOAD_FORMAT` are ignored. CLAUDE.md now says "a local copy whose SHA-256 matches
+  the recorded manifest". The user first said a hash check could wait, then to do it if easy.
+- **2026-12-20 – A cache without a manifest is refused** (REQ-19 question, option 1): the user
+  deletes `models/tfhub/` and re-downloads. Rejected: an explicit "record manifest" command
+  (trust on first use, the planner's recommendation) and automatic recording on first load.
+  Reason: strictest and simplest. The user re-downloaded YAMNet after the upgrade.
+- **2026-12-20 – The manifest's limit is documented** (security Q-D, option a): it is stored
+  locally in `models/`, so it catches a swapped cache or a mirror, but not an attacker who can
+  already write to `models/` or `.venv`. Kept local rather than committed because the model
+  files are gitignored.
+- **2026-12-20 – Upgrade all packages, then lock all with hashes** (Q5). 47 packages are pinned
+  with SHA-256 hashes from PyPI's JSON API (Windows x64, CPython 3.12 wheels, plus any-platform
+  wheels), installed with `pip install --require-hashes -r requirements.txt`. The file never
+  holds `--index-url`, `--extra-index-url`, `--find-links`, VCS or URL requirements. Verified
+  with a `pip install --dry-run --require-hashes`, the full suite and `scripts/check_setup.py`.
+  Alternatives rejected: keeping current versions, and a lock tool such as pip-tools (not
+  needed; pip does it natively). This closes the 2026-12-14 "no dependency scan" entry.
+- **2026-12-20 – `h5py` held at 3.14.0.** Reason: TensorFlow 2.22 requires `h5py<3.15`.
+- **2026-12-20 – `setuptools` 80.10.2 advisories accepted for now** (GHSA-h35f-9h28-mq5c,
+  moderate, affects building from source on macOS; GHSA-xmj3-9gf7-h52w, low, path escape when
+  installing a legacy wheel on Windows). Neither is reachable here (install-time only, from
+  hash-locked wheels). Fixes are in setuptools 83/84.1, which removed `pkg_resources`, which
+  `tensorflow-hub` still imports (verified failing). Revisit when `tensorflow-hub` drops
+  `pkg_resources`. Noted in the `requirements.txt` header.
+- **2026-12-20 – Findings 7 and 12 handled as quick fixes** (no questions needed): placeholder
+  `review_dir` in the tracked config; README "Reporting problems" note (logs can show absolute
+  paths, so replace paths and recording names before pasting them).
+
+**Docs for reviewers**
+- **2026-12-20 – README for non-technical readers, `WORKFLOW.md` at the repo root for technical
+  ones** (the user chose to keep the workflow document at the root so it needs no digging).
+  README gets a plain-language opening, highlights and a short "How it was built" pointing to
+  it. The README also now recommends OBS (it said only ShadowPlay).
+- **2026-12-20 – Out-of-scope additions kept** (reviewer's question; the user said keep them):
+  `OneDriveCommercial`, `researcher` reading `requirements.txt`, the `.gitignore`-removal rule
+  and the protected-files list (all described above).

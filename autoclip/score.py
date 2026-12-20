@@ -8,6 +8,8 @@ only for moments the user labels (step-8 classifier), by `autoclip/labels.py`.
 from __future__ import annotations
 
 import csv
+import hashlib
+import json
 import logging
 import os
 import warnings
@@ -18,11 +20,16 @@ from pathlib import Path
 import numpy as np
 
 from autoclip.extract import SAMPLE_RATE
-from autoclip.paths import TFHUB_CACHE_DIR, require_within
+from autoclip.paths import MODELS_DIR, TFHUB_CACHE_DIR, require_within
 
 log = logging.getLogger(__name__)
 
 YAMNET_HANDLE = "https://tfhub.dev/google/yamnet/1"
+# SHA-256 of every cached model file, recorded after the first download (gitignored, models/).
+YAMNET_MANIFEST = MODELS_DIR / "yamnet-manifest.json"
+# tensorflow_hub reads these from the environment; ignored so nothing can turn off the
+# download's certificate check or change how the model is loaded.
+IGNORED_TFHUB_ENV = ("TFHUB_DISABLE_CERT_VALIDATION", "TFHUB_MODEL_LOAD_FORMAT")
 
 # YAMNet framing (params: 0.96 s patch window, 0.48 s patch hop, 25 ms STFT window,
 # 10 ms STFT hop). Frame k covers samples [k * HOP_SAMPLES, k * HOP_SAMPLES + MIN_SAMPLES);
@@ -97,13 +104,64 @@ class Yamnet:
         return embeddings.numpy()
 
 
-def load_yamnet(cache_dir: Path = TFHUB_CACHE_DIR) -> Yamnet:
+class ModelIntegrityError(ScoringError):
+    """The cached YAMNet files don't match the manifest recorded at download (REQ-19)."""
+
+
+def hash_tree(folder: Path) -> dict[str, str]:
+    """SHA-256 of every file under `folder`, keyed by its relative POSIX path."""
+    out = {}
+    for f in sorted(p for p in folder.rglob("*") if p.is_file()):
+        h = hashlib.sha256()
+        with f.open("rb") as fh:
+            for block in iter(lambda: fh.read(1 << 20), b""):
+                h.update(block)
+        out[f.relative_to(folder).as_posix()] = h.hexdigest()
+    return out
+
+
+def verify_model_cache(cache_dir: Path, manifest: Path) -> None:
+    """Stop unless every cached model file matches the manifest exactly (no file changed,
+    added or missing). A cache without a manifest is refused: delete it and re-download."""
+    redo = f"delete the folder {cache_dir} and run again to re-download YAMNet"
+    if not manifest.is_file():
+        raise ModelIntegrityError(f"no integrity manifest for the cached YAMNet model: {redo}")
+    try:
+        expected = json.loads(manifest.read_text(encoding="utf-8"))["files"]
+        if not isinstance(expected, dict) or not expected:
+            raise ValueError("no files listed")
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        raise ModelIntegrityError(f"unreadable YAMNet manifest {manifest.name} ({e}): {redo}") from e
+    actual = hash_tree(cache_dir)
+    if actual != expected:
+        changed = sorted(set(actual) ^ set(expected) | {k for k in actual if expected.get(k) != actual[k]})
+        raise ModelIntegrityError(
+            f"cached YAMNet files don't match the manifest ({len(changed)} file(s) differ): {redo}"
+        )
+
+
+def write_model_manifest(cache_dir: Path, manifest: Path) -> None:
+    files = hash_tree(cache_dir)
+    if not files:
+        raise ModelIntegrityError(f"YAMNet download left no files in {cache_dir}")
+    manifest = require_within(manifest, MODELS_DIR)
+    manifest.write_text(json.dumps({"handle": YAMNET_HANDLE, "files": files}, indent=1), encoding="utf-8")
+    log.info("recorded YAMNet integrity manifest (%d files)", len(files))
+
+
+def load_yamnet(cache_dir: Path = TFHUB_CACHE_DIR, manifest: Path = YAMNET_MANIFEST) -> Yamnet:
     """Load YAMNet from the official TF Hub handle, cached in models/tfhub/.
 
     TFHUB_CACHE_DIR is set before tensorflow_hub is imported. After the first download
-    no network access is needed.
+    no network access is needed. An existing cache is checked against the SHA-256 manifest
+    written after the first download; a mismatch or missing manifest stops (REQ-19).
     """
+    cached = cache_dir.is_dir() and any(cache_dir.iterdir())
+    if cached:
+        verify_model_cache(cache_dir, manifest)
     os.environ["TFHUB_CACHE_DIR"] = str(cache_dir)
+    for var in IGNORED_TFHUB_ENV:  # never skip certificate checks or change the load format
+        os.environ.pop(var, None)
     os.environ.setdefault("TF_CPP_MIN_LOG_LEVEL", "2")
     with warnings.catch_warnings():
         # tensorflow_hub 0.16.1 imports the deprecated pkg_resources.
@@ -117,6 +175,8 @@ def load_yamnet(cache_dir: Path = TFHUB_CACHE_DIR) -> Yamnet:
     class_map = Path(model.class_map_path().numpy().decode("utf-8"))
     with class_map.open(newline="", encoding="utf-8") as f:
         names = [row["display_name"] for row in csv.DictReader(f)]
+    if not cached:  # first download: record what was fetched over TLS
+        write_model_manifest(cache_dir, manifest)
     log.info("loaded YAMNet (%d classes) from %s", len(names), cache_dir)
     return Yamnet(model=model, class_names=names)
 
