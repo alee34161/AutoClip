@@ -1,6 +1,6 @@
 # auto-clipper
 
-Scans ShadowPlay session recordings **after** a session and cuts candidate highlight clips
+Scans session recordings **after** a session and cuts candidate highlight clips
 where the voice chat erupts (laughter, shouting, cheering). Runs entirely on your PC.
 
 This was created as a project to practice multi-agent development environments and safe
