@@ -3,6 +3,10 @@
 Scans ShadowPlay session recordings **after** a session and cuts candidate highlight clips
 where the voice chat erupts (laughter, shouting, cheering). Runs entirely on your PC.
 
+This was created as a project to practice multi-agent development environments and safe
+LLM usage regarding handling of sensitive data, addressing security layers, and planning
+requirements/features. Claude Code was used exclusively for these purposes.
+
 > **Tell your friends.** Recordings contain your friends' voices. Before you share any
 > clip, let the people in it know that voice chat is being auto-clipped, and get their OK.
 > The tool itself never uploads anything, never transcribes speech, and never identifies
