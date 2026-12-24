@@ -406,3 +406,21 @@ produced 13 findings; the decisions below came from it. REQ-14 to REQ-20, summar
 - **2026-12-20 – Out-of-scope additions kept** (reviewer's question; the user said keep them):
   `OneDriveCommercial`, `researcher` reading `requirements.txt`, the `.gitignore`-removal rule
   and the protected-files list (all described above).
+
+## Hide deleted clips in the Label window (2026-12-23)
+- **2026-12-23 – The user deletes clips themselves in Explorer; the tool still never deletes
+  clips** (CLAUDE.md section 2 unchanged). Reason: disk space is short; originals, scores
+  (`data/work/`) and labels (`data/labels/`) are kept, and labels, embeddings and re-cuts are
+  computed from the original recording. Rejected: having the tool or Claude delete clips.
+- **2026-12-23 – A deleted clip of an UNLABELED moment is hidden in the Label window, with no
+  label and no stored state.** Nothing is written to `labels.json`; the moment never becomes
+  training data; if the clip file reappears the moment shows again. Rejected: storing an
+  "ignored" mark in `labels.json`, and counting a deleted clip as a "No" label (deleting may be
+  for space, not because the moment is bad).
+- **2026-12-23 – The status bar shows the hidden count** ("N hidden: clip deleted"), and the
+  "X/Y labeled" total keeps counting hidden moments (Y not reduced).
+- **2026-12-23 – If the review folder itself does not exist, nothing is hidden** (drive
+  unplugged, folder renamed). A missing per-recording subfolder still hides all its unlabeled
+  moments. Reason: avoid hiding everything because of a temporary folder problem.
+- **2026-12-23 – Refresh re-checks the open recording for deleted clips**, so the user need not
+  switch recordings or reopen the window after deleting clips.

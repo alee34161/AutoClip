@@ -297,3 +297,37 @@ file with a misleading extension could be parsed by an unexpected demuxer.
   local files only).
 - Testable with synthetic media: a generated MP4 and a generated MKV are accepted; a generated
   file of another format is refused.
+
+## REQ-21: Deleted clips of unlabeled moments are hidden in the Label window
+**Status:** DONE
+**Description:** To free disk space, the user deletes clip files from the review folder
+themselves (in Explorer), keeping only the original recordings, scores (`data/work/`) and
+labels (`data/labels/`). Labels, embeddings and re-cuts are computed from the original
+recording, so labeled clips are already safe to delete. The tool itself still never deletes
+clips (CLAUDE.md section 2 unchanged). Decided with the user 2026-12-23.
+**Acceptance criteria (user decisions):**
+- When the clip file of an UNLABELED moment is missing from the review folder, the Label
+  window hides that moment from its list.
+- Nothing is written to `labels.json` for a hidden moment, and it never becomes training data.
+  A deleted clip is not counted as a "No" label, and no "ignored" mark is stored.
+- No state is stored: if the clip file reappears, the moment shows again.
+- The status bar shows how many moments are hidden because their clip was deleted (for
+  example "12 hidden: clip deleted").
+- (Added 2026-12-23, after review.) If the review folder itself does not exist (drive
+  unplugged, folder renamed), nothing is hidden. A missing per-recording subfolder still hides
+  all of its unlabeled moments.
+- (Added 2026-12-23, after review.) The Label window's Refresh button re-checks the current
+  recording for deleted clips.
+- (Added 2026-12-23, after review.) The "X/Y labeled" total Y keeps counting hidden moments;
+  the hidden count is shown separately (e.g. "20/30 labeled | 10 hidden: clip deleted").
+**Acceptance criteria (implementation details from the main session, not user decisions):**
+- Labeled moments (clip / include / no) are always listed even if their clip is missing;
+  opening one keeps showing the existing "Clip not found" message.
+- Hiding applies regardless of the "Only unlabeled" checkbox.
+- If the review folder cannot be resolved (invalid or not set), or cannot be read
+  (permission/OS error), nothing is hidden.
+- Only existence checks (`Path.is_file`) are used, on paths built by `clip_path()` inside the
+  recording's clip folder; no clip file is opened or read.
+- Code touched: `autoclip/label_gui.py`: new `deleted_unlabeled()`, `fill()`,
+  `update_status()`, `refresh_recordings()`, and a `self.hidden` attribute. `open_clip()` and
+  `clip_path()` are unchanged.

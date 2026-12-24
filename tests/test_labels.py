@@ -316,3 +316,433 @@ def test_embed_labeled_moments(tmp_path, yamnet):
     rec.write_bytes(b"changed")  # recording replaced -> refuse
     with pytest.raises(LabelError, match="changed"):
         embed_moment(yamnet, cands, cands.clips[1], mix_track=0)
+
+
+# -- REQ-21: unlabeled moments whose clip was deleted are hidden in the Label window ------------
+# Clip files are empty placeholder files under tmp_path (never real media).
+
+HIDE_CLIPS = [
+    {"set": "main", "rank": 1, "filename": "01_00-00-30.mp4", "start": 20, "end": 40, "peak_time": 30.0, "score": 0.9},
+    {"set": "main", "rank": 2, "filename": "02_00-01-30.mp4", "start": 80, "end": 100, "peak_time": 90.0, "score": 0.8},
+    {"set": "main", "rank": 3, "filename": "03_00-02-30.mp4", "start": 140, "end": 160, "peak_time": 150.0, "score": 0.7},
+    {"set": "main", "rank": 4, "filename": "04_00-03-30.mp4", "start": 200, "end": 220, "peak_time": 210.0, "score": 0.6},
+    {"set": "unsure", "rank": 1, "filename": "01_00-04-30.mp4", "start": 260, "end": 280, "peak_time": 270.0, "score": 0.4},
+    {"set": "unsure", "rank": 2, "filename": "02_00-05-30.mp4", "start": 320, "end": 340, "peak_time": 330.0, "score": 0.3},
+]
+
+
+def _hide_setup(tmp_path, present: bool = True):
+    """Candidate list + empty label store. The review folder always exists (REQ-21: a missing
+    review folder hides nothing); with present=True every clip file exists as an empty
+    placeholder, with present=False the recording's subfolder review/night does not exist."""
+    from autoclip.label_gui import clip_path
+
+    labels = tmp_path / "labels"
+    write_candidates(labels, "night", tmp_path / "night.mp4", HIDE_CLIPS)
+    cands = load_candidates(labels, "night", EXTS)
+    store = LabelStore(labels, cands)
+    review = tmp_path / "review"
+    review.mkdir()
+    if present:
+        for c in cands.clips:
+            p = clip_path(review, "night", c)
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_bytes(b"")
+    return labels, cands, store, review
+
+
+def _snapshot(folder: Path) -> dict:
+    return {p.relative_to(folder).as_posix(): (p.read_bytes(), p.stat().st_mtime_ns)
+            for p in sorted(folder.rglob("*")) if p.is_file()}
+
+
+def test_req21_missing_unlabeled_clip_is_hidden(tmp_path):
+    from autoclip.label_gui import deleted_unlabeled
+
+    labels, cands, store, review = _hide_setup(tmp_path)
+    assert deleted_unlabeled(review, cands, store) == set()  # all present -> nothing hidden
+    gone = [cands.clips[1], cands.clips[4]]  # one main, one unsure
+    for c in gone:
+        clip_path(review, "night", c).unlink()
+    assert deleted_unlabeled(review, cands, store) == {c.key for c in gone}
+
+
+def test_req21_present_clips_are_not_hidden_even_if_unlabeled(tmp_path):
+    from autoclip.label_gui import deleted_unlabeled
+
+    labels, cands, store, review = _hide_setup(tmp_path)
+    assert all(store.get(c.key) is None for c in cands.clips)
+    assert deleted_unlabeled(review, cands, store) == set()
+
+
+@pytest.mark.parametrize("label", ["clip", "include", "no"])
+def test_req21_missing_but_labeled_clip_is_not_hidden(tmp_path, label):
+    from autoclip.label_gui import deleted_unlabeled
+
+    labels, cands, store, review = _hide_setup(tmp_path, present=False)
+    store.set(cands.clips[0], label)  # main
+    store.set(cands.clips[4], label)  # unsure
+    hidden = deleted_unlabeled(review, cands, store)
+    assert cands.clips[0].key not in hidden and cands.clips[4].key not in hidden
+    assert hidden == {c.key for c in cands.clips} - {cands.clips[0].key, cands.clips[4].key}
+
+
+def test_req21_mixed_labels_only_unlabeled_missing_are_hidden(tmp_path):
+    from autoclip.label_gui import deleted_unlabeled
+
+    labels, cands, store, review = _hide_setup(tmp_path)
+    for c, label in zip(cands.clips[:3], ("clip", "include", "no")):
+        store.set(c, label)
+    for c in cands.clips:  # user deletes every clip in Explorer
+        clip_path(review, "night", c).unlink()
+    assert deleted_unlabeled(review, cands, store) == {c.key for c in cands.clips[3:]}
+
+
+def test_req21_unsure_clip_is_looked_up_in_unsure_subfolder(tmp_path):
+    from autoclip.label_gui import deleted_unlabeled
+
+    labels, cands, store, review = _hide_setup(tmp_path, present=False)
+    main, unsure = cands.clips[0], cands.clips[4]
+    # each file sits in the WRONG folder: unsure clip in the main folder, main clip in unsure/
+    (review / "night" / "unsure").mkdir(parents=True)
+    (review / "night" / unsure.filename).write_bytes(b"")
+    (review / "night" / "unsure" / main.filename).write_bytes(b"")
+    hidden = deleted_unlabeled(review, cands, store)
+    assert main.key in hidden and unsure.key in hidden
+    # now in the right places
+    (review / "night" / main.filename).write_bytes(b"")
+    (review / "night" / "unsure" / unsure.filename).write_bytes(b"")
+    hidden = deleted_unlabeled(review, cands, store)
+    assert main.key not in hidden and unsure.key not in hidden
+
+
+def test_req21_same_filename_in_main_and_unsure_checked_separately(tmp_path):
+    """main/01_... and unsure/01_... can share a file name; deleting one hides only that one."""
+    from autoclip.label_gui import deleted_unlabeled
+
+    labels = tmp_path / "labels"
+    same = [dict(HIDE_CLIPS[0]), dict(HIDE_CLIPS[0], set="unsure", score=0.4)]
+    write_candidates(labels, "night", tmp_path / "night.mp4", same)
+    cands = load_candidates(labels, "night", EXTS)
+    store = LabelStore(labels, cands)
+    review = tmp_path / "review"
+    (review / "night" / "unsure").mkdir(parents=True)
+    (review / "night" / "01_00-00-30.mp4").write_bytes(b"")
+    assert deleted_unlabeled(review, cands, store) == {"unsure/01_00-00-30.mp4"}
+
+
+def test_req21_reappearing_clip_shows_again(tmp_path):
+    from autoclip.label_gui import deleted_unlabeled
+
+    labels, cands, store, review = _hide_setup(tmp_path)
+    c = cands.clips[2]
+    p = clip_path(review, "night", c)
+    before = _snapshot(labels)
+    p.unlink()
+    assert deleted_unlabeled(review, cands, store) == {c.key}
+    p.write_bytes(b"")  # restored from the Recycle Bin
+    assert deleted_unlabeled(review, cands, store) == set()
+    p.unlink()
+    assert deleted_unlabeled(review, cands, store) == {c.key}
+    assert _snapshot(labels) == before  # no "hidden"/"ignored" state stored anywhere
+
+
+def test_req21_whole_recording_folder_deleted_hides_all_unlabeled(tmp_path):
+    from autoclip.label_gui import deleted_unlabeled
+
+    labels, cands, store, review = _hide_setup(tmp_path, present=False)
+    store.set(cands.clips[0], "clip")
+    assert not (review / "night").exists()
+    assert deleted_unlabeled(review, cands, store) == {c.key for c in cands.clips[1:]}
+    assert not (review / "night").exists()  # checking never creates the folder
+
+
+def test_req21_hiding_writes_nothing_and_adds_no_label(tmp_path):
+    from autoclip.label_gui import deleted_unlabeled
+
+    labels, cands, store, review = _hide_setup(tmp_path)
+    store.set(cands.clips[0], "include")
+    clip_path(review, "night", cands.clips[0]).unlink()  # labeled + deleted
+    clip_path(review, "night", cands.clips[1]).unlink()  # unlabeled + deleted -> hidden
+    labels_before, review_before = _snapshot(labels), _snapshot(review)
+    entries_before = json.loads((labels / "night" / "labels.json").read_text(encoding="utf-8"))
+    counts_before = store.counts()
+
+    assert deleted_unlabeled(review, cands, store) == {cands.clips[1].key}
+
+    assert _snapshot(labels) == labels_before and _snapshot(review) == review_before
+    assert json.loads((labels / "night" / "labels.json").read_text(encoding="utf-8")) == entries_before
+    reloaded = LabelStore(labels, cands)
+    assert reloaded.get(cands.clips[1].key) is None  # not a "No" label, no "ignored" mark
+    assert reloaded.counts() == counts_before == {"clip": 0, "include": 1, "no": 0}
+    assert reloaded.current_keys() == [cands.clips[0].key]  # never training data
+    assert pending_embeddings(reloaded) == [cands.clips[0]]
+    assert not has_embedding(labels, "night", cands.clips[1].key)
+
+
+def test_req21_without_labels_json_none_is_created(tmp_path):
+    from autoclip.label_gui import deleted_unlabeled
+
+    labels, cands, store, review = _hide_setup(tmp_path, present=False)
+    assert deleted_unlabeled(review, cands, store) == {c.key for c in cands.clips}
+    assert not (labels / "night" / "labels.json").exists()
+
+
+def test_req21_clip_files_are_only_checked_for_existence(tmp_path, monkeypatch):
+    """No clip file is opened or read; only Path.is_file inside the recording's clip folder."""
+    import builtins
+    import os
+
+    from autoclip.label_gui import deleted_unlabeled
+    from autoclip.paths import is_within
+
+    labels, cands, store, review = _hide_setup(tmp_path)
+    clip_path(review, "night", cands.clips[0]).unlink()
+    probed = []
+    real_is_file = Path.is_file
+
+    def record_is_file(self):
+        probed.append(self)
+        return real_is_file(self)
+
+    def refuse(*a, **k):
+        raise AssertionError("a clip file must not be opened or read")
+
+    monkeypatch.setattr(Path, "is_file", record_is_file)
+    for name in ("open", "read_bytes", "read_text"):
+        monkeypatch.setattr(Path, name, refuse)
+    monkeypatch.setattr(builtins, "open", refuse)
+    monkeypatch.setattr(os, "startfile", refuse, raising=False)
+    assert deleted_unlabeled(review, cands, store) == {cands.clips[0].key}
+    assert probed and all(is_within(p, review / "night") for p in probed)
+
+
+def test_req21_clip_path_outside_clip_folder_is_never_probed(tmp_path, monkeypatch):
+    """A hand-built (unvalidated) candidate pointing outside the clip folder is not checked."""
+    from autoclip.label_gui import deleted_unlabeled
+    from autoclip.labels import CandidateList
+
+    labels, cands, store, review = _hide_setup(tmp_path)
+    evil = Candidate("main", 9, "../../outside.mp4", 0, 10, 5, 0.5)
+    bad = CandidateList(cands.stem, cands.recording, cands.recording_size, cands.duration,
+                        cands.score_tracks, cands.created, cands.clips + (evil,))
+    probed = []
+    real_is_file = Path.is_file
+    monkeypatch.setattr(Path, "is_file", lambda self: probed.append(self) or real_is_file(self))
+    hidden = deleted_unlabeled(review, bad, LabelStore(labels, bad))
+    assert all("outside" not in p.name for p in probed)
+    assert hidden <= {c.key for c in bad.clips}
+
+
+# -- REQ-21 in the Label window (no Tk window: bare LabelWindow with stub widgets) ---------------
+
+class _FakeTree:
+    def __init__(self):
+        self.rows: list[str] = []
+
+    def delete(self, *iids):
+        self.rows = [r for r in self.rows if r not in iids]
+
+    def get_children(self):
+        return tuple(self.rows)
+
+    def insert(self, parent, index, iid, values):
+        self.rows.append(iid)
+
+    def selection_set(self, iid):
+        pass
+
+    def focus(self, iid):
+        pass
+
+    def see(self, iid):
+        pass
+
+    def focus_set(self):
+        pass
+
+
+class _FakeVar:
+    def __init__(self, value):
+        self.value = value
+
+    def get(self):
+        return self.value
+
+
+class _FakeStatus:
+    def __init__(self):
+        self.text = ""
+
+    def config(self, text):
+        self.text = text
+
+
+def _bare_label_window(labels, cands, store, get_review_dir, only_unlabeled=False):
+    from collections import Counter
+
+    from autoclip.label_gui import LabelWindow
+
+    w = LabelWindow.__new__(LabelWindow)  # skip the tkinter UI setup
+    w.cands, w.store, w.labels_dir = cands, store, labels
+    w.get_review_dir = get_review_dir
+    w.hidden = set()
+    w.pending, w.errors = Counter(), {}
+    w.tree, w.status = _FakeTree(), _FakeStatus()
+    w.only_unlabeled = _FakeVar(only_unlabeled)
+    w.win = None
+    return w
+
+
+@pytest.mark.parametrize("only_unlabeled", [False, True])
+def test_req21_window_hides_deleted_unlabeled_regardless_of_checkbox(tmp_path, only_unlabeled):
+    labels, cands, store, review = _hide_setup(tmp_path)
+    for c, label in zip(cands.clips[:3], ("clip", "include", "no")):
+        store.set(c, label)
+    for c in (cands.clips[0], cands.clips[3], cands.clips[5]):  # labeled main, unlabeled main + unsure
+        clip_path(review, "night", c).unlink()
+    w = _bare_label_window(labels, cands, store, lambda: review, only_unlabeled)
+    w.fill()
+    shown = set(w.tree.get_children())
+    hidden = {cands.clips[3].key, cands.clips[5].key}
+    assert w.hidden == hidden and not shown & hidden
+    assert cands.clips[4].key in shown  # unlabeled, present
+    if only_unlabeled:
+        assert shown == {cands.clips[4].key}
+    else:  # labeled moments stay listed even though clip 0's file is gone
+        assert shown == {c.key for c in cands.clips[:3]} | {cands.clips[4].key}
+
+
+def test_req21_window_status_counts_hidden_moments(tmp_path):
+    labels, cands, store, review = _hide_setup(tmp_path)
+    w = _bare_label_window(labels, cands, store, lambda: review)
+    w.fill()
+    assert "hidden" not in w.status.text  # nothing deleted -> no hidden note
+    for c in cands.clips[1:4]:
+        clip_path(review, "night", c).unlink()
+    w.fill()
+    assert "3 hidden: clip deleted" in w.status.text
+    assert w.status.text.startswith("0/6 labeled")  # hidden moments are not counted as labeled
+
+
+def test_req21_window_shows_moment_again_when_clip_returns(tmp_path):
+    labels, cands, store, review = _hide_setup(tmp_path)
+    c = cands.clips[2]
+    p = clip_path(review, "night", c)
+    p.unlink()
+    w = _bare_label_window(labels, cands, store, lambda: review)
+    w.fill()
+    assert c.key not in w.tree.get_children() and "1 hidden" in w.status.text
+    p.write_bytes(b"")
+    w.fill()
+    assert c.key in w.tree.get_children() and w.hidden == set() and "hidden" not in w.status.text
+
+
+@pytest.mark.parametrize("review_value", ["relative review", ""])
+def test_req21_window_hides_nothing_if_review_dir_invalid(tmp_path, review_value):
+    from autoclip.cli import check_review_dir
+
+    labels, cands, store, review = _hide_setup(tmp_path, present=False)  # every clip "missing"
+    w = _bare_label_window(labels, cands, store, lambda: check_review_dir(Path(review_value)))
+    w.fill()  # no exception
+    assert w.hidden == set()
+    assert set(w.tree.get_children()) == {c.key for c in cands.clips}
+    assert "hidden" not in w.status.text
+
+
+def test_req21_window_opening_labeled_deleted_clip_says_not_found(tmp_path, monkeypatch):
+    import os
+    from tkinter import messagebox
+
+    labels, cands, store, review = _hide_setup(tmp_path)
+    store.set(cands.clips[0], "clip")
+    clip_path(review, "night", cands.clips[0]).unlink()
+    shown = []
+    for kind in ("showerror", "showinfo", "showwarning"):
+        monkeypatch.setattr(messagebox, kind, lambda title, text, _k=kind, **kw: shown.append((_k, text)))
+
+    def no_open(*a, **k):
+        raise AssertionError("must not open a missing clip")
+
+    monkeypatch.setattr(os, "startfile", no_open, raising=False)
+    w = _bare_label_window(labels, cands, store, lambda: review)
+    w.fill()
+    assert cands.clips[0].key in w.tree.get_children()
+    w.current = lambda: cands.clips[0]
+    w.open_clip()
+    assert len(shown) == 1 and shown[0][0] == "showinfo" and "Clip not found" in shown[0][1]
+
+
+def test_req21_missing_review_folder_hides_nothing(tmp_path):
+    """Drive unplugged / review folder renamed: nothing is hidden (user decision 2026-12-23)."""
+    from autoclip.label_gui import deleted_unlabeled
+
+    labels, cands, store, review = _hide_setup(tmp_path)
+    unplugged = tmp_path / "unplugged drive" / "review"
+    assert deleted_unlabeled(unplugged, cands, store) == set()
+    assert not unplugged.exists()  # checking never creates it
+    renamed = tmp_path / "review renamed"
+    review.rename(renamed)
+    assert deleted_unlabeled(review, cands, store) == set()
+    renamed.rename(review)  # folder back -> only now is a deleted clip hidden
+    clip_path(review, "night", cands.clips[0]).unlink()
+    assert deleted_unlabeled(review, cands, store) == {cands.clips[0].key}
+
+
+def test_req21_review_folder_path_is_a_file_hides_nothing(tmp_path):
+    from autoclip.label_gui import deleted_unlabeled
+
+    labels, cands, store, _ = _hide_setup(tmp_path, present=False)
+    not_a_folder = tmp_path / "review.txt"
+    not_a_folder.write_bytes(b"")
+    assert deleted_unlabeled(not_a_folder, cands, store) == set()
+
+
+def test_req21_window_missing_review_folder_hides_nothing(tmp_path):
+    labels, cands, store, review = _hide_setup(tmp_path)
+    w = _bare_label_window(labels, cands, store, lambda: tmp_path / "unplugged drive" / "review")
+    w.fill()
+    assert w.hidden == set()
+    assert set(w.tree.get_children()) == {c.key for c in cands.clips}
+    assert "hidden" not in w.status.text
+
+
+def test_req21_window_refresh_rechecks_current_recording(tmp_path):
+    labels, cands, store, review = _hide_setup(tmp_path)
+    w = _bare_label_window(labels, cands, store, lambda: review)
+    w.rec_box = {}
+    w.rec_var = _FakeVar("night")
+    w.rec_var.set = lambda v: setattr(w.rec_var, "value", v)
+    w.fill()
+    assert w.hidden == set() and len(w.tree.get_children()) == 6
+    gone = cands.clips[1]
+    clip_path(review, "night", gone).unlink()  # deleted in Explorer while the window is open
+    w.refresh_recordings()
+    assert w.rec_var.get() == "night"  # same recording stays selected
+    assert w.hidden == {gone.key} and gone.key not in w.tree.get_children()
+    assert "1 hidden: clip deleted" in w.status.text
+    clip_path(review, "night", gone).write_bytes(b"")  # restored
+    w.refresh_recordings()
+    assert w.hidden == set() and gone.key in w.tree.get_children()
+    assert "hidden" not in w.status.text
+
+
+def test_req21_window_unreadable_clip_folder_hides_nothing(tmp_path, monkeypatch):
+    """OSError (e.g. permission denied) while checking clips: nothing hidden, list still fills."""
+    from autoclip.paths import is_within
+
+    labels, cands, store, review = _hide_setup(tmp_path)
+    clip_path(review, "night", cands.clips[0]).unlink()  # would be hidden if readable
+    real_is_file = Path.is_file
+
+    def denied(self):
+        if is_within(self, review / "night"):
+            raise PermissionError(13, "Access is denied", str(self))
+        return real_is_file(self)
+
+    monkeypatch.setattr(Path, "is_file", denied)
+    w = _bare_label_window(labels, cands, store, lambda: review)
+    w.fill()  # no exception
+    assert w.hidden == set()
+    assert set(w.tree.get_children()) == {c.key for c in cands.clips}
+    assert w.status.text.startswith("0/6 labeled") and "hidden" not in w.status.text

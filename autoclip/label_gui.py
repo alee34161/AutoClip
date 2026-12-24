@@ -36,6 +36,25 @@ def clip_path(review_dir: Path, stem: str, cand: Candidate) -> Path:
     return folder / cand.filename if cand.set == "main" else folder / cand.set / cand.filename
 
 
+def deleted_unlabeled(review_dir: Path, cands: CandidateList, store: LabelStore) -> set[str]:
+    """Keys of unlabeled moments whose clip file is gone (the user deleted it): hidden from the
+    list (REQ-21). Only checks that files exist; nothing is stored, so a returning file shows again."""
+    if not review_dir.is_dir():  # drive unplugged / folder renamed: hide nothing
+        return set()
+    clip_dir = review_dir / cands.stem
+    hidden = set()
+    for c in cands.clips:
+        if store.get(c.key):
+            continue
+        try:
+            path = require_within(clip_path(review_dir, cands.stem, c), clip_dir)
+        except UnsafePathError:
+            continue
+        if not path.is_file():
+            hidden.add(c.key)
+    return hidden
+
+
 def row_text(cand: Candidate) -> str:
     return f"{'main' if cand.set == 'main' else 'unsure'} {cand.rank:>3}"
 
@@ -58,6 +77,7 @@ class LabelWindow:
         self.get_review_dir = get_review_dir
         self.cands: CandidateList | None = None
         self.store: LabelStore | None = None
+        self.hidden: set[str] = set()  # unlabeled moments whose clip was deleted (REQ-21)
         self.jobs: queue.Queue = queue.Queue()
         self.events: queue.Queue = queue.Queue()
         self.pending: Counter[tuple[str, str]] = Counter()  # queued jobs per moment
@@ -136,6 +156,8 @@ class LabelWindow:
         if self.rec_var.get() not in names:
             self.rec_var.set(names[0])
             self.load(names[0])
+        else:
+            self.fill()  # re-check for clips deleted since loading (REQ-21)
 
     def load(self, stem: str) -> None:
         from tkinter import messagebox
@@ -153,11 +175,16 @@ class LabelWindow:
 
     def fill(self) -> None:
         self.tree.delete(*self.tree.get_children())
+        self.hidden = set()
         if not self.cands or not self.store:
             return
+        try:
+            self.hidden = deleted_unlabeled(self.get_review_dir(), self.cands, self.store)
+        except (UnsafePathError, ValueError, OSError):  # folder not allowed (REQ-14) or unreadable: hide nothing
+            pass
         for c in self.cands.clips:
             label = self.store.get(c.key)
-            if self.only_unlabeled.get() and label:
+            if (self.only_unlabeled.get() and label) or c.key in self.hidden:
                 continue
             self.tree.insert("", "end", iid=c.key, values=(
                 row_text(c), c.filename, format_timestamp(c.peak_time).replace("-", ":"),
@@ -422,6 +449,8 @@ class LabelWindow:
                 f"No {c['no']})   |   embeddings saved {embedded}/{labeled}")
         if waiting:
             text += f", {waiting} computing..."
+        if self.hidden:
+            text += f"   |   {len(self.hidden)} hidden: clip deleted"
         if errs:
             text += f"   |   {len(errs)} failed: {errs[-1]}"
         self.status.config(text=text)

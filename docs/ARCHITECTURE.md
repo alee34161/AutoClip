@@ -1,4 +1,4 @@
-<!-- last-documented-commit: 554cdb9 -->
+<!-- last-documented-commit: ca1ff57 -->
 # Architecture
 
 ## Overview
@@ -32,6 +32,13 @@ See "Repo layout" in `docs/technical-notes.md`. In short: `autoclip/` (code), `t
 3. Label window (`label_gui.py`, `labels.py`): the user labels moments Clip / Include / No;
    labeled moments get saved embeddings (+ pitch, loudness) in `data/labels/`. `classifier.py`,
    `features.py`, `pitch.py` and `scripts/train_classifier.py` train and report (aggregate only).
+   Hidden moments (REQ-21): `deleted_unlabeled()` in `label_gui.py` lists unlabeled moments
+   whose clip file is gone from the review folder (existence check only, via `clip_path()`).
+   `fill()` leaves them out of the list and the status bar shows "N hidden: clip deleted"
+   (`self.hidden`); the "X/Y labeled" total still counts them. Nothing is stored: a clip that
+   reappears shows again on the next fill or Refresh. Labeled moments always stay listed. If the
+   review folder itself is missing or unreadable, nothing is hidden. This lets the user delete
+   clips in Explorer to free space (the tool never deletes them).
 4. Re-cut (REQ-10): the Label window's "Re-cut Clip labels..." button opens a dialog (seconds
    before/after peak, pre-filled from `recut_pre_seconds`/`recut_post_seconds`). A background
    thread calls `recut.run_recut`, which cuts each Clip-labeled moment (peak - pre to peak + post
@@ -82,6 +89,9 @@ See `docs/decisions.md` (agent and privacy setup also in `WORKFLOW.md`).
 - Stream copy snaps to keyframes, so clip starts may shift slightly.
 - A stray `.part` file can remain in `recut/` if the app is closed mid-re-cut (safe to delete).
 - Closing the Label window mid-re-cut hides its summary.
+- Hidden (deleted-clip) moments are re-checked only on Refresh or when a recording is loaded;
+  Refresh rebuilds the list and selects the first row, and clearing a label on a moment whose
+  clip is deleted leaves it listed until the next Refresh.
 - Classifier results are provisional (few labels); the go/no-go bar for phase 4 is in
   `docs/decisions.md` (2026-12-19).
 - The silent-friends note only works with exactly two scored tracks and a known `mic_track`.
